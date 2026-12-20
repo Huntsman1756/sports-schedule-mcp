@@ -1,15 +1,9 @@
-# Ejemplos de flujos
+# Weekly fixture check
 
-## Partidos del Barça esta semana
+> Every Friday, show Real Betis fixtures for the next seven days in Madrid time.
 
-1. `search_teams({"query":"Barcelona","sport":"football"})` y seleccionar el resultado del FC Barcelona.
-2. `get_team_schedule({"team_id":"<ID devuelto>","sport":"football","from_date":"2026-12-21","to_date":"2026-12-27","timezone":"Europe/Madrid"})`.
-3. Resumir los partidos y conservar las etiquetas `[CONFIRMED]` o `[PROVISIONAL]`.
+Use the client's scheduler. Call `search_teams` with `{"query":"Real Betis","sport":"football"}`. Verify the team and pass its `team_id` to `get_team_schedule` with current `from_date`, `to_date` and `timezone` set to `Europe/Madrid`. Show provisional fixtures separately.
 
-## Preparar recordatorio
+## Calendar export
 
-Consultar el partido con `get_team_schedule`. Si el usuario solicita un recordatorio, usar la integración de calendario del agente para crear un evento con rival y hora local confirmada. Si solo hay fecha provisional, explicar esa incertidumbre antes de programar una hora. El MCP no ejecuta la creación.
-
-## Importar calendario de una liga
-
-Encontrar una competición con `list_competitions({"sport":"football"})`; usar su ID real en `export_schedule_ics({"competition_id":"<ID devuelto>","sport":"football","from_date":"2026-12-21","to_date":"2027-01-03","timezone":"Europe/Madrid"})`. Ofrecer el ICS o enlace generado para importación. Los IDs y la cobertura dependen de proveedores configurados.
+Use `list_competitions` to resolve a league. Pass the returned `competition_id`, requested date range and `confirmed_only: true` to `export_schedule_ics`. Offer the result for import. Creating reminders requires a separate calendar integration and the user's request.

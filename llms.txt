@@ -1,12 +1,7 @@
-# sports-schedule-mcp
+# Sports Schedule MCP
 
-MCP de solo lectura para calendarios multideporte, partidos, clasificaciones y exportación iCalendar.
+> Find fixtures, standings and results across 14 sports. Check whether kickoff times are confirmed before exporting events to a calendar.
 
-- README e instalación: README.md
-- Instrucciones para agentes: SKILL.md
-- Flujos de ejemplo: examples/automations.md
-- Node.js requerido: >=20
-- Transporte local recomendado: stdio
-- Herramientas: list_competitions, search_teams, get_team_schedule, get_competition_schedule, get_competition_standings, get_event_details, export_schedule_ics
-- Respeta estados [CONFIRMED] y [PROVISIONAL]; no presentes fechas provisionales como horas confirmadas.
-- El MCP no crea eventos ni recordatorios. El agente debe usar su propia integración de calendario.
+- [Setup and tool reference](README.md)
+- [Agent instructions](SKILL.md)
+- [Automation examples](examples/automations.md)

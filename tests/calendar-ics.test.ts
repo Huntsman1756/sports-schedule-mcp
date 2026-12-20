@@ -209,6 +209,7 @@ describe("parseIcsEvents & IcsProviderAdapter", () => {
     });
     assert.equal(requestedUrls[0], "https://example.com/calendar.ics");
     assert.equal(schedule.data.length, 1);
+    assert.ok(!JSON.stringify(schedule).includes(sampleFeed.url));
     assert.equal(
       schedule.data[0].id,
       "ics:madrid-cal:fixture:2026:42@example.com",
@@ -229,6 +230,21 @@ describe("parseIcsEvents & IcsProviderAdapter", () => {
       "ics:madrid-cal:nonexistent:uid",
     );
     assert.equal(missing.data, null);
+  });
+
+  it("keeps private subscription URLs out of error messages", async () => {
+    const feed = { ...sampleFeed, url: "https://example.com/private.ics?token=sample" };
+    for (const fetchFn of [
+      async () => new Response(null, { status: 403 }),
+      async () => { throw new Error(feed.url); },
+    ]) {
+      const adapter = new IcsProviderAdapter({ feeds: [feed], fetchFn });
+      await assert.rejects(
+        adapter.getCompetitionSchedule("ics:madrid-cal", {}),
+        (error: Error) => error.message.startsWith("ICS feed request failed")
+          && !error.message.includes("private.ics"),
+      );
+    }
   });
 
   it("rejects non-HTTP feed URLs such as file://", async () => {

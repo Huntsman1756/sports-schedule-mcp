@@ -1,33 +1,21 @@
 ---
 name: sports-schedule-mcp
-description: Consulta horarios deportivos y clasificaciones, distingue las fechas provisionales y exporta partidos a tu calendario.
+description: Find fixtures, standings and results across 14 sports. Check whether kickoff times are confirmed before exporting events to a calendar.
 ---
 
-# Sports schedule skill
+# Sports Schedule MCP
 
-## Instrucciones para el agente
+## Setup
 
-Usa `sports-schedule-mcp` para consultar calendarios deportivos, clasificaciones y exportaciones iCalendar. Responde en el idioma del usuario. Antes de asumir que una fecha incluye hora confirmada, conserva la etiqueta del servidor: `[CONFIRMED]` es hora confirmada y `[PROVISIONAL]` es fecha provisional. Muestra zona horaria cuando esté disponible y aclara si el proveedor no devuelve hora.
+From the repository root with Node.js 20 or later, run `npm ci` and `npm run build`. Register `node` with the absolute path to `dist/index.js` as its argument over stdio. Preserve existing client settings. Check that `tools/list` includes `list_competitions`.
 
-### Consulta de un equipo
+With terminal access only, run `node dist/index.js tools` to inspect input schemas. Run `node dist/index.js call list_competitions -` with `{"sport":"basketball"}` on stdin. Check `isError` before using `structuredContent`.
 
-1. Llama a `search_teams` con `query` y el deporte, por ejemplo `football`.
-2. Si hay varias coincidencias, pregunta cuál quiere el usuario; no elijas por él.
-3. Usa el `team_id` devuelto en `get_team_schedule`, con fechas ISO `YYYY-MM-DD` y `timezone` IANA, por ejemplo `Europe/Madrid`.
-4. Resume rivales, fecha, hora local y estado. No conviertas una fecha provisional en hora confirmada.
+## Answering questions
 
-### Liga, clasificación y calendario
+- Use `search_teams` with `query` and `sport`. Resolve ambiguous matches before using the returned `team_id` in `get_team_schedule`.
+- Find competition IDs with `list_competitions`. Use `get_competition_schedule` for fixtures and `get_competition_standings` for rankings.
+- Show the requested time zone and distinguish confirmed and provisional kickoffs. Use `confirmed_only` for definite times and `export_schedule_ics` for calendar files.
+- Keep feed URLs and API keys out of prompts and logs. Only connect sports calendars intended for this agent.
 
-Usa `list_competitions` para encontrar el identificador de competición disponible; después llama a `get_competition_schedule` o `get_competition_standings`. No inventes IDs ni prometas cobertura: depende de proveedores y credenciales configuradas.
-
-### Recordatorios y eventos
-
-`export_schedule_ics` devuelve contenido iCalendar y enlaces de Google Calendar. Presenta el resultado para que el usuario lo importe. Si pide que se cree un recordatorio o evento, usa la integración de calendario del agente, comprueba los datos requeridos y crea el evento allí. Este servidor es de solo lectura y no programa recordatorios por sí mismo. Para eventos de inicio incierto, solicita confirmación o indica claramente que la fecha es provisional.
-
-## Configuración
-
-Requiere Node.js 20+. Desde el repositorio: `npm ci` y `npm run build`. Configura el MCP local con comando `node` y argumento absoluto `dist/index.js`; consulta el README para ejemplos por cliente. Football-Data.org requiere `FOOTBALL_DATA_API_KEY`; sin ella funcionan los proveedores disponibles sin clave.
-
-## Verificación y uso por terminal
-
-Comprueba que `node dist/index.js tools` incluye `list_competitions` y verifica la misma herramienta en el cliente tras recargarlo. Sin cliente MCP, ejecuta `node dist/index.js call list_competitions -` y envía `{"sport":"basketball"}` por la entrada estándar. Lee `structuredContent` cuando está disponible y comprueba `isError`.
+Reply in the user's language. Schedule recurring checks only when requested and supported by the client. The server is read-only.
