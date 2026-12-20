@@ -1,13 +1,20 @@
 import type {
   Competition,
+  CompetitionStandings,
+  EventLineups,
   EventScore,
+  MatchPhase,
+  PeriodScore,
   ProviderResult,
   ScheduleStatus,
   SourceAttribution,
   Sport,
   SportEvent,
   SportsProviderAdapter,
+  StandingRow,
+  StandingTable,
   Team,
+  TeamLineup,
 } from "../types.js";
 
 const DEFAULT_BASE_URL = "https://api.football-data.org/v4";
@@ -55,11 +62,28 @@ interface FootballDataTeamsResponse {
   teams?: FootballDataTeam[];
 }
 
+interface FootballDataPlayer {
+  id?: number | null;
+  name?: string | null;
+  position?: string | null;
+  shirtNumber?: number | null;
+}
+
+interface FootballDataCoach {
+  id?: number | null;
+  name?: string | null;
+  nationality?: string | null;
+}
+
 interface FootballDataMatchTeam {
   id?: number | null;
   name?: string | null;
   shortName?: string | null;
   tla?: string | null;
+  formation?: string | null;
+  coach?: FootballDataCoach | null;
+  lineup?: FootballDataPlayer[] | null;
+  bench?: FootballDataPlayer[] | null;
 }
 
 interface FootballDataScoreLine {
@@ -82,8 +106,45 @@ interface FootballDataMatch {
   score?: {
     winner?: string | null;
     duration?: string | null;
-    fullTime?: FootballDataScoreLine;
+    halfTime?: FootballDataScoreLine | null;
+    fullTime?: FootballDataScoreLine | null;
+    extraTime?: FootballDataScoreLine | null;
+    penalties?: FootballDataScoreLine | null;
   };
+}
+
+interface FootballDataStandingTeam {
+  id?: number | null;
+  name?: string | null;
+  shortName?: string | null;
+  tla?: string | null;
+}
+
+interface FootballDataStandingRow {
+  position: number;
+  team?: FootballDataStandingTeam | null;
+  playedGames: number;
+  won: number;
+  draw: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDifference: number;
+  points: number;
+  form?: string | null;
+}
+
+interface FootballDataStandingTable {
+  stage?: string | null;
+  type?: string | null;
+  group?: string | null;
+  table?: FootballDataStandingRow[];
+}
+
+interface FootballDataStandingsResponse {
+  competition?: FootballDataCompetition;
+  season?: FootballDataSeason;
+  standings?: FootballDataStandingTable[];
 }
 
 interface FootballDataMatchesResponse {
@@ -158,6 +219,56 @@ export function classifyFootballDataStatus(
   }
 }
 
+/**
+ * Classifies a football-data.org match status and score metadata into
+ * sports-schedule-mcp's coarse-grained MatchPhase.
+ */
+export function classifyFootballDataMatchPhase(
+  status: string | undefined,
+  score?: {
+    duration?: string | null;
+    extraTime?: { home?: number | null; away?: number | null } | null;
+    penalties?: { home?: number | null; away?: number | null } | null;
+  },
+): MatchPhase {
+  const normalized = status?.trim().toUpperCase();
+
+  switch (normalized) {
+    case "TIMED":
+    case "SCHEDULED":
+      return "pre_match";
+    case "PAUSED":
+      return "halftime";
+    case "IN_PLAY":
+    case "LIVE": {
+      const duration = score?.duration?.trim().toUpperCase();
+      if (
+        duration === "PENALTY_SHOOTOUT" ||
+        score?.penalties?.home != null ||
+        score?.penalties?.away != null
+      ) {
+        return "penalties";
+      }
+      if (
+        duration === "EXTRA_TIME" ||
+        score?.extraTime?.home != null ||
+        score?.extraTime?.away != null
+      ) {
+        return "extra_time";
+      }
+      return "in_play";
+    }
+    case "FINISHED":
+      return "finished";
+    case "POSTPONED":
+      return "postponed";
+    case "CANCELLED":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
+
 function stripProviderPrefix(id: string, providerId: string): string {
   const trimmed = id.trim();
   const prefix = `${providerId}:`;
@@ -224,18 +335,80 @@ function parseMatchdayParam(round: string | undefined): string | undefined {
   return numericMatch ? numericMatch[1] : undefined;
 }
 
+function toPeriodScore(
+  line?: FootballDataScoreLine | null,
+): PeriodScore | undefined {
+  if (!line) return undefined;
+  if (line.home == null && line.away == null) return undefined;
+  return {
+    home: line.home ?? null,
+    away: line.away ?? null,
+  };
+}
+
 function mapScore(
   score?: FootballDataMatch["score"],
 ): EventScore | undefined {
-  const fullTime = score?.fullTime;
-  if (!fullTime) return undefined;
-  if (fullTime.home === null && fullTime.away === null) return undefined;
-  if (fullTime.home === undefined && fullTime.away === undefined) {
+  if (!score) return undefined;
+  const halfTime = toPeriodScore(score.halfTime);
+  const fullTime = toPeriodScore(score.fullTime);
+  const extraTime = toPeriodScore(score.extraTime);
+  const penalties = toPeriodScore(score.penalties);
+
+  if (!halfTime && !fullTime && !extraTime && !penalties) {
+    return undefined;
+  }
+
+  return {
+    home: fullTime?.home ?? halfTime?.home ?? null,
+    away: fullTime?.away ?? halfTime?.away ?? null,
+    ...(halfTime ? { halfTime } : {}),
+    ...(fullTime ? { fullTime } : {}),
+    ...(extraTime ? { extraTime } : {}),
+    ...(penalties ? { penalties } : {}),
+  };
+}
+
+function mapTeamLineup(
+  team?: FootballDataMatchTeam | null,
+): TeamLineup | undefined {
+  if (!Array.isArray(team?.lineup) || team.lineup.length === 0) {
+    return undefined;
+  }
+  const starters = team.lineup
+    .map((player) => player?.name?.trim())
+    .filter((name): name is string => Boolean(name));
+  if (starters.length === 0) {
+    return undefined;
+  }
+
+  const substitutes = Array.isArray(team.bench)
+    ? team.bench
+        .map((player) => player?.name?.trim())
+        .filter((name): name is string => Boolean(name))
+    : [];
+
+  const formation = team.formation?.trim() || undefined;
+  const coach = team.coach?.name?.trim() || undefined;
+
+  return {
+    ...(formation ? { formation } : {}),
+    ...(coach ? { coach } : {}),
+    starters,
+    ...(substitutes.length > 0 ? { substitutes } : {}),
+  };
+}
+
+function mapLineups(match: FootballDataMatch): EventLineups | undefined {
+  const home = mapTeamLineup(match.homeTeam);
+  const away = mapTeamLineup(match.awayTeam);
+  if (!home && !away) {
     return undefined;
   }
   return {
-    home: fullTime.home ?? null,
-    away: fullTime.away ?? null,
+    confirmed: true,
+    ...(home ? { home } : {}),
+    ...(away ? { away } : {}),
   };
 }
 
@@ -485,6 +658,95 @@ export class FootballDataAdapter implements SportsProviderAdapter {
     };
   }
 
+  async getCompetitionStandings(
+    competitionId: string,
+    options?: {
+      sport?: Sport;
+      season?: string;
+    },
+  ): Promise<ProviderResult<CompetitionStandings | null>> {
+    if (options?.sport && options.sport !== "football") {
+      return {
+        data: null,
+        source: this.buildSource(`${this.baseUrl}/competitions`),
+      };
+    }
+
+    const rawId = stripProviderPrefix(competitionId, this.id);
+    const response = await this.requestJson<FootballDataStandingsResponse>(
+      `/competitions/${encodeURIComponent(rawId)}/standings`,
+      {
+        season: options?.season,
+      },
+      { allowNotFound: true },
+    );
+
+    if (response.notFound) {
+      return {
+        data: null,
+        source: this.buildSource(response.url),
+      };
+    }
+
+    const fetchedAt = new Date().toISOString();
+    const source = this.buildSource(response.url, fetchedAt);
+    const rawStandings = response.payload.standings ?? [];
+    const totalTables = rawStandings.filter(
+      (table) => table.type?.trim().toUpperCase() === "TOTAL",
+    );
+    const selectedStandings =
+      totalTables.length > 0 ? totalTables : rawStandings;
+
+    const tables: StandingTable[] = selectedStandings.map((table) => ({
+      ...(table.stage ? { stage: table.stage } : {}),
+      ...(table.type ? { type: table.type } : {}),
+      ...(table.group ? { group: table.group } : {}),
+      rows: (table.table ?? []).map(
+        (row): StandingRow => ({
+          position: row.position,
+          team: {
+            ...(row.team?.id !== undefined && row.team?.id !== null
+              ? { id: `${this.id}:${row.team.id}` }
+              : {}),
+            name: row.team?.name ?? row.team?.shortName ?? "Unknown Team",
+            ...(row.team?.shortName ? { shortName: row.team.shortName } : {}),
+            ...(row.team?.tla ? { tla: row.team.tla } : {}),
+          },
+          played: row.playedGames,
+          won: row.won,
+          drawn: row.draw,
+          lost: row.lost,
+          goalsFor: row.goalsFor,
+          goalsAgainst: row.goalsAgainst,
+          goalDifference: row.goalDifference,
+          points: row.points,
+          ...(row.form ? { form: row.form } : {}),
+        }),
+      ),
+    }));
+
+    const comp = response.payload.competition;
+    const season = formatSeason(response.payload.season) ?? options?.season;
+
+    return {
+      data: {
+        competition: {
+          id: comp?.code
+            ? `${this.id}:${comp.code}`
+            : comp?.id !== undefined
+              ? `${this.id}:${comp.id}`
+              : `${this.id}:${rawId}`,
+          ...(comp?.code ? { code: comp.code } : {}),
+          name: comp?.name ?? rawId,
+        },
+        ...(season ? { season } : {}),
+        tables,
+        source,
+      },
+      source,
+    };
+  }
+
   private buildSource(
     sourceUrl: string,
     fetchedAt = new Date().toISOString(),
@@ -513,7 +775,9 @@ export class FootballDataAdapter implements SportsProviderAdapter {
     );
     const startTimeUtc = provisionalMidnight ? null : (match.utcDate ?? null);
     const date = extractDateOnly(match.utcDate);
+    const matchPhase = classifyFootballDataMatchPhase(match.status, match.score);
     const score = mapScore(match.score);
+    const lineups = mapLineups(match);
 
     return {
       id: `${this.id}:${match.id}`,
@@ -547,8 +811,10 @@ export class FootballDataAdapter implements SportsProviderAdapter {
       date,
       scheduleStatus,
       scheduleStatusReason: reason,
+      matchPhase,
       venue: match.venue ?? undefined,
       ...(score ? { score } : {}),
+      ...(lineups ? { lineups } : {}),
       source: this.buildSource(`${this.baseUrl}/matches/${match.id}`, fetchedAt),
     };
   }

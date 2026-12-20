@@ -5,46 +5,47 @@ import { z } from "zod";
 export const TransportModeSchema = z.enum(["stdio", "http"]);
 export type TransportMode = z.infer<typeof TransportModeSchema>;
 
+const HttpConfigSchema = z.object({
+  host: z.string().min(1).default("127.0.0.1"),
+  port: z.number().int().min(1).max(65535).default(3000),
+  path: z.string().startsWith("/").default("/mcp"),
+  authToken: z.string().min(1).optional(),
+});
+
+const CacheConfigSchema = z.object({
+  scheduleTtlSeconds: z.number().int().min(10).default(900),
+  metadataTtlSeconds: z.number().int().min(60).default(21600),
+  maxEntries: z.number().int().min(50).default(1000),
+});
+
+const FootballDataConfigSchema = z.object({
+  apiKey: z.string().optional(),
+  baseUrl: z.string().url().default("https://api.football-data.org/v4"),
+});
+
+const TheSportsDbConfigSchema = z.object({
+  apiKey: z.string().min(1).default("123"),
+  baseUrl: z
+    .string()
+    .url()
+    .default("https://www.thesportsdb.com/api/v1/json"),
+});
+
+const ProvidersConfigSchema = z.object({
+  priority: z
+    .array(z.string().min(1))
+    .min(1)
+    .default(["football-data", "thesportsdb"]),
+  footballData: FootballDataConfigSchema.prefault({}),
+  theSportsDb: TheSportsDbConfigSchema.prefault({}),
+});
+
 export const AppConfigSchema = z.object({
   transport: TransportModeSchema.default("stdio"),
-  http: z
-    .object({
-      host: z.string().min(1).default("127.0.0.1"),
-      port: z.number().int().min(1).max(65535).default(3000),
-      path: z.string().startsWith("/").default("/mcp"),
-    })
-    .default({}),
+  http: HttpConfigSchema.prefault({}),
   defaultTimezone: z.string().min(1).default("Europe/Madrid"),
-  cache: z
-    .object({
-      scheduleTtlSeconds: z.number().int().min(10).default(900),
-      metadataTtlSeconds: z.number().int().min(60).default(21600),
-      maxEntries: z.number().int().min(50).default(1000),
-    })
-    .default({}),
-  providers: z
-    .object({
-      priority: z
-        .array(z.string().min(1))
-        .min(1)
-        .default(["football-data", "thesportsdb"]),
-      footballData: z
-        .object({
-          apiKey: z.string().optional(),
-          baseUrl: z.string().url().default("https://api.football-data.org/v4"),
-        })
-        .default({}),
-      theSportsDb: z
-        .object({
-          apiKey: z.string().min(1).default("123"),
-          baseUrl: z
-            .string()
-            .url()
-            .default("https://www.thesportsdb.com/api/v1/json"),
-        })
-        .default({}),
-    })
-    .default({}),
+  cache: CacheConfigSchema.prefault({}),
+  providers: ProvidersConfigSchema.prefault({}),
 });
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
@@ -54,6 +55,7 @@ export interface CliOverrides {
   host?: string;
   port?: number;
   httpPath?: string;
+  authToken?: string;
   configPath?: string;
   timezone?: string;
 }
@@ -62,6 +64,11 @@ function parseOptionalInt(value: string | undefined): number | undefined {
   if (!value || value.trim() === "") return undefined;
   const parsed = Number.parseInt(value, 10);
   return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+function parseOptionalString(value: string | undefined): string | undefined {
+  if (!value || value.trim() === "") return undefined;
+  return value.trim();
 }
 
 function readJsonConfigFile(filePath: string): Record<string, unknown> {
@@ -133,6 +140,8 @@ export function loadConfig(
         host: overrides.host ?? env.SPORTS_MCP_HOST,
         port: overrides.port ?? parseOptionalInt(env.SPORTS_MCP_PORT),
         path: overrides.httpPath ?? env.SPORTS_MCP_HTTP_PATH,
+        authToken:
+          overrides.authToken ?? parseOptionalString(env.SPORTS_MCP_AUTH_TOKEN),
       }),
     },
     cache: {
@@ -150,19 +159,13 @@ export function loadConfig(
       footballData: {
         ...fileFootballData,
         ...stripUndefined({
-          apiKey:
-            env.FOOTBALL_DATA_API_KEY && env.FOOTBALL_DATA_API_KEY.trim() !== ""
-              ? env.FOOTBALL_DATA_API_KEY.trim()
-              : undefined,
+          apiKey: parseOptionalString(env.FOOTBALL_DATA_API_KEY),
         }),
       },
       theSportsDb: {
         ...fileTheSportsDb,
         ...stripUndefined({
-          apiKey:
-            env.THESPORTSDB_API_KEY && env.THESPORTSDB_API_KEY.trim() !== ""
-              ? env.THESPORTSDB_API_KEY.trim()
-              : undefined,
+          apiKey: parseOptionalString(env.THESPORTSDB_API_KEY),
         }),
       },
     },

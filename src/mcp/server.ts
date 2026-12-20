@@ -1,19 +1,23 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { SportsScheduleService } from "../service.js";
 import {
   SUPPORTED_SPORTS,
   type Competition,
+  type CompetitionStandings,
+  type EventScore,
+  type PeriodScore,
   type ScheduleStatus,
   type SourceAttribution,
   type SportEvent,
+  type StandingTable,
   type Team,
+  type TeamLineup,
 } from "../types.js";
 
 export const SERVER_INFO = {
   name: "sports-schedule-mcp",
-  version: "0.1.0",
+  version: "0.2.0",
 } as const;
 
 export const READ_ONLY_ANNOTATIONS = {
@@ -37,11 +41,44 @@ function formatStatusLabel(status: ScheduleStatus): string {
   return STATUS_LABELS[status];
 }
 
+function formatPeriodScores(score: EventScore): string | null {
+  const periods: Array<[string, PeriodScore | undefined]> = [
+    ["HT", score.halfTime],
+    ["FT", score.fullTime],
+    ["ET", score.extraTime],
+    ["PEN", score.penalties],
+  ];
+
+  const parts = periods
+    .filter(
+      (entry): entry is [string, { home: number; away: number }] =>
+        entry[1] !== undefined &&
+        entry[1].home !== null &&
+        entry[1].away !== null,
+    )
+    .map(([label, period]) => `${label} ${period.home}-${period.away}`);
+
+  return parts.length > 0 ? parts.join(" | ") : null;
+}
+
 function formatScore(event: SportEvent): string {
   if (!event.score) return "";
   const { home, away } = event.score;
-  if (home === null || away === null) return "";
-  return ` (${home} - ${away})`;
+  const periodText = formatPeriodScores(event.score);
+  if (home === null || away === null) {
+    return periodText ? ` (${periodText})` : "";
+  }
+  return periodText
+    ? ` (${home} - ${away} | ${periodText})`
+    : ` (${home} - ${away})`;
+}
+
+function formatTeamLineup(teamName: string, lineup: TeamLineup): string {
+  const formation = lineup.formation ? ` (${lineup.formation})` : "";
+  const starters =
+    lineup.starters.length > 0 ? lineup.starters.join(", ") : "TBD";
+  const coach = lineup.coach ? ` [Coach: ${lineup.coach}]` : "";
+  return `    - ${teamName}${formation}: ${starters}${coach}`;
 }
 
 function formatEventTime(event: SportEvent): string {
@@ -92,11 +129,26 @@ function formatEventMarkdown(event: SportEvent): string {
     `  - Kickoff: ${formatEventTime(event)}`,
   ];
 
+  if (event.matchPhase) {
+    lines.push(`  - Phase: ${event.matchPhase}`);
+  }
   if (event.scheduleStatusReason) {
     lines.push(`  - Schedule note: ${event.scheduleStatusReason}`);
   }
   if (event.venue) {
     lines.push(`  - Venue: ${event.venue}`);
+  }
+
+  if (event.lineups) {
+    const lineupStatus = event.lineups.confirmed ? "confirmed" : "unconfirmed";
+    const hasTeams = Boolean(event.lineups.home || event.lineups.away);
+    lines.push(`  - Lineups (${lineupStatus})${hasTeams ? ":" : ""}`);
+    if (event.lineups.home) {
+      lines.push(formatTeamLineup(event.homeTeam.name, event.lineups.home));
+    }
+    if (event.lineups.away) {
+      lines.push(formatTeamLineup(event.awayTeam.name, event.lineups.away));
+    }
   }
 
   const broadcasts = formatBroadcasts(event);
@@ -206,6 +258,68 @@ function formatEventsListMarkdown(
   return [`## ${title}`, summary, body, footer].filter(Boolean).join("\n\n");
 }
 
+function escapeMarkdownCell(value: string): string {
+  return value.replace(/\|/g, "\\|");
+}
+
+function formatStandingsTableMarkdown(table: StandingTable): string {
+  const labelParts = [table.stage, table.group, table.type].filter(
+    (part): part is string => Boolean(part && part.trim().length > 0),
+  );
+  const heading =
+    labelParts.length > 0 ? `### ${labelParts.join(" — ")}\n\n` : "";
+
+  if (table.rows.length === 0) {
+    return `${heading}No rows in this table.`;
+  }
+
+  const header = "| Pos | Team | P | W | D | L | GF | GA | GD | Pts | Form |";
+  const separator = "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |";
+  const rows = table.rows.map((row) => {
+    const teamName = escapeMarkdownCell(row.team.name);
+    const gd =
+      row.goalDifference > 0
+        ? `+${row.goalDifference}`
+        : String(row.goalDifference);
+    const form = row.form ? escapeMarkdownCell(row.form) : "-";
+    return `| ${row.position} | ${teamName} | ${row.played} | ${row.won} | ${row.drawn} | ${row.lost} | ${row.goalsFor} | ${row.goalsAgainst} | ${gd} | ${row.points} | ${form} |`;
+  });
+
+  return `${heading}${[header, separator, ...rows].join("\n")}`;
+}
+
+function formatStandingsMarkdown(
+  competitionId: string,
+  standings: CompetitionStandings | null,
+  sources: SourceAttribution[],
+  warnings: string[],
+): string {
+  const footer = formatFooterMarkdown(sources, warnings);
+
+  if (!standings) {
+    return [
+      `## Standings: ${competitionId}`,
+      `No standings found for competition \`${competitionId}\`.`,
+      footer,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  const compLabel = standings.competition.code
+    ? `${standings.competition.name} (${standings.competition.code})`
+    : standings.competition.name;
+  const seasonLabel = standings.season ? ` — Season ${standings.season}` : "";
+  const title = `## Standings: ${compLabel}${seasonLabel}`;
+
+  const body =
+    standings.tables.length === 0
+      ? "No standings tables available."
+      : standings.tables.map(formatStandingsTableMarkdown).join("\n\n");
+
+  return [title, body, footer].filter(Boolean).join("\n\n");
+}
+
 function createErrorResult(message: string): CallToolResult {
   return {
     isError: true,
@@ -240,7 +354,9 @@ function normalizeOptionalText(value: string | undefined): string | undefined {
  * Create and configure an McpServer instance with all read-only sports schedule tools.
  */
 export function createMcpServer(service: SportsScheduleService): McpServer {
-  const server = new McpServer(SERVER_INFO);
+  const server = new McpServer(SERVER_INFO, {
+    capabilities: { tools: {} },
+  });
 
   server.registerTool(
     "list_competitions",
@@ -562,6 +678,67 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
           content: [{ type: "text", text }],
           structuredContent: {
             event: result.event,
+            sources: result.sources,
+            warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_competition_standings",
+    {
+      title: "Get Competition Standings",
+      description:
+        "Get league or competition standings table(s) including points, goal difference, and recent form.",
+      inputSchema: {
+        competition_id: z
+          .string()
+          .min(1)
+          .describe(
+            "Namespaced competition ID (e.g. 'football-data:PD' or 'thesportsdb:4335').",
+          ),
+        sport: z
+          .enum(SUPPORTED_SPORTS)
+          .default("football")
+          .describe("Sport (defaults to 'football')."),
+        season: z
+          .string()
+          .optional()
+          .describe("Optional season filter (e.g. '2025' or '2025-2026')."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const competitionId = args.competition_id.trim();
+        if (competitionId.length === 0) {
+          return createErrorResult(
+            "Error: 'competition_id' must be a non-empty string.",
+          );
+        }
+
+        const season = normalizeOptionalText(args.season);
+        const result = await service.getCompetitionStandings({
+          competitionId,
+          sport: args.sport,
+          season,
+        });
+
+        const text = formatStandingsMarkdown(
+          competitionId,
+          result.standings,
+          result.sources,
+          result.warnings,
+        );
+
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            competitionId,
+            sport: args.sport,
+            season: season ?? null,
+            standings: result.standings,
             sources: result.sources,
             warnings: result.warnings,
           },

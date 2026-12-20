@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import type http from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { loadConfig, type AppConfig } from "../src/config.js";
 import { createMcpServer } from "../src/mcp/server.js";
 import { SportsScheduleService } from "../src/service.js";
 import { startHttpServer } from "../src/transports/http.js";
 import type {
   Competition,
+  CompetitionStandings,
   ProviderResult,
   SourceAttribution,
   Sport,
@@ -82,7 +84,84 @@ function createMockProvider(): SportsProviderAdapter {
       scheduleStatusReason: "Kickoff time not yet confirmed by league.",
       source,
     },
+    {
+      id: "mock-sports:103",
+      sport: "football",
+      competition: { id: "mock-sports:PD", code: "PD", name: "LaLiga" },
+      season: "2025/2026",
+      round: "Matchday 30",
+      homeTeam: { id: "mock-sports:86", name: "Real Madrid CF" },
+      awayTeam: { id: "mock-sports:559", name: "Sevilla FC" },
+      startTimeUtc: "2026-04-05T19:00:00Z",
+      date: "2026-04-05",
+      scheduleStatus: "finished",
+      scheduleStatusReason: "Match has finished.",
+      matchPhase: "finished",
+      venue: "Santiago Bernabeu",
+      score: {
+        home: 3,
+        away: 1,
+        halfTime: { home: 1, away: 1 },
+        fullTime: { home: 3, away: 1 },
+      },
+      lineups: {
+        confirmed: true,
+        home: {
+          formation: "4-3-3",
+          coach: "Carlo Ancelotti",
+          starters: ["Thibaut Courtois", "Jude Bellingham"],
+          substitutes: ["Luka Modric"],
+        },
+        away: {
+          formation: "4-2-3-1",
+          coach: "Garcia Pimienta",
+          starters: ["Orjan Nyland"],
+        },
+      },
+      broadcasts: [{ channel: "Movistar LaLiga" }],
+      source,
+    },
   ];
+
+  const standings: CompetitionStandings = {
+    competition: { id: "mock-sports:PD", code: "PD", name: "LaLiga" },
+    season: "2025/2026",
+    tables: [
+      {
+        stage: "REGULAR_SEASON",
+        type: "TOTAL",
+        rows: [
+          {
+            position: 1,
+            team: { id: "mock-sports:86", name: "Real Madrid CF", tla: "RMA" },
+            played: 30,
+            won: 22,
+            drawn: 5,
+            lost: 3,
+            goalsFor: 65,
+            goalsAgainst: 24,
+            goalDifference: 41,
+            points: 71,
+            form: "WWDWW",
+          },
+          {
+            position: 2,
+            team: { id: "mock-sports:81", name: "FC Barcelona", tla: "FCB" },
+            played: 30,
+            won: 21,
+            drawn: 4,
+            lost: 5,
+            goalsFor: 60,
+            goalsAgainst: 27,
+            goalDifference: 33,
+            points: 67,
+            form: "WWLWW",
+          },
+        ],
+      },
+    ],
+    source,
+  };
 
   return {
     id: "mock-sports",
@@ -128,6 +207,18 @@ function createMockProvider(): SportsProviderAdapter {
       const found = events.find((e) => e.id.endsWith(`:${rawId}`)) ?? null;
       return { data: found, source };
     },
+
+    async getCompetitionStandings(
+      competitionId: string,
+    ): Promise<ProviderResult<CompetitionStandings | null>> {
+      const rawId = competitionId.includes(":")
+        ? competitionId.split(":")[1]
+        : competitionId;
+      return {
+        data: rawId.toUpperCase() === "PD" ? standings : null,
+        source,
+      };
+    },
   };
 }
 
@@ -144,7 +235,7 @@ function getTextContent(result: { content: Array<{ type: string; text?: string }
 }
 
 describe("MCP server tools and annotations", () => {
-  it("lists all 5 read-only tools with expected annotations", async () => {
+  it("lists all 6 read-only tools with expected annotations", async () => {
     const service = createTestService();
     const server = createMcpServer(service);
     const client = new Client({ name: "test-client", version: "1.0.0" });
@@ -163,6 +254,7 @@ describe("MCP server tools and annotations", () => {
         "get_team_schedule",
         "get_competition_schedule",
         "get_event_details",
+        "get_competition_standings",
       ];
 
       assert.deepEqual(
@@ -276,6 +368,61 @@ describe("MCP server tools and annotations", () => {
         getTextContent(eventRes as { content: Array<{ type: string; text?: string }> }),
         /Movistar LaLiga/,
       );
+
+      const enrichedEventRes = await client.callTool({
+        name: "get_event_details",
+        arguments: { event_id: "mock-sports:103" },
+      });
+      assert.notEqual(enrichedEventRes.isError, true);
+      const enrichedEventText = getTextContent(
+        enrichedEventRes as { content: Array<{ type: string; text?: string }> },
+      );
+      assert.match(enrichedEventText, /Phase: finished/);
+      assert.match(enrichedEventText, /3 - 1 \| HT 1-1 \| FT 3-1/);
+      assert.match(enrichedEventText, /Lineups \(confirmed\):/);
+      assert.match(
+        enrichedEventText,
+        /Real Madrid CF \(4-3-3\): Thibaut Courtois, Jude Bellingham \[Coach: Carlo Ancelotti\]/,
+      );
+      assert.match(
+        enrichedEventText,
+        /Sevilla FC \(4-2-3-1\): Orjan Nyland \[Coach: Garcia Pimienta\]/,
+      );
+
+      const standingsRes = await client.callTool({
+        name: "get_competition_standings",
+        arguments: {
+          competition_id: "mock-sports:PD",
+          sport: "football",
+          season: "2025/2026",
+        },
+      });
+      assert.notEqual(standingsRes.isError, true);
+      const standingsText = getTextContent(
+        standingsRes as { content: Array<{ type: string; text?: string }> },
+      );
+      assert.match(standingsText, /## Standings: LaLiga \(PD\) — Season 2025\/2026/);
+      assert.match(
+        standingsText,
+        /\| Pos \| Team \| P \| W \| D \| L \| GF \| GA \| GD \| Pts \| Form \|/,
+      );
+      assert.match(
+        standingsText,
+        /\| 1 \| Real Madrid CF \| 30 \| 22 \| 5 \| 3 \| 65 \| 24 \| \+41 \| 71 \| WWDWW \|/,
+      );
+      assert.match(
+        standingsText,
+        /\| 2 \| FC Barcelona \| 30 \| 21 \| 4 \| 5 \| 60 \| 27 \| \+33 \| 67 \| WWLWW \|/,
+      );
+
+      const structured = (
+        standingsRes as { structuredContent?: Record<string, unknown> }
+      ).structuredContent;
+      assert.ok(structured);
+      assert.equal(structured.competitionId, "mock-sports:PD");
+      assert.equal(structured.sport, "football");
+      assert.equal(structured.season, "2025/2026");
+      assert.ok(structured.standings);
     } finally {
       await client.close();
       await server.close();
@@ -283,8 +430,67 @@ describe("MCP server tools and annotations", () => {
   });
 });
 
+async function closeHttpServer(httpServer: http.Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    httpServer.close((err) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}
+
+function createDiscoverPayload(): string {
+  return JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "server/discover",
+    params: {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+          name: "test",
+          version: "1.0.0",
+        },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  });
+}
+
+interface McpDiscoverResponse {
+  result?: {
+    supportedVersions?: string[];
+    capabilities?: Record<string, unknown>;
+    _meta?: {
+      "io.modelcontextprotocol/serverInfo"?: {
+        name?: string;
+        version?: string;
+      };
+    };
+  };
+}
+
+async function parseMcpResponseBody(
+  response: Response,
+): Promise<McpDiscoverResponse> {
+  const contentType = response.headers.get("content-type") ?? "";
+  const rawBody = await response.text();
+
+  if (contentType.includes("text/event-stream")) {
+    const dataLines = rawBody
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice("data:".length).trim())
+      .filter((line) => line.length > 0);
+    assert.ok(dataLines.length > 0, `Expected SSE data lines in: ${rawBody}`);
+    return JSON.parse(dataLines[dataLines.length - 1]) as McpDiscoverResponse;
+  }
+
+  return JSON.parse(rawBody) as McpDiscoverResponse;
+}
+
 describe("Streamable HTTP transport", () => {
-  it("serves GET /health (200) and rejects GET /mcp (405 JSON-RPC error)", async () => {
+  it("serves GET /health (200) and modern MCP 2026-07-28 POST /mcp server/discover (200)", async () => {
     const service = createTestService();
     const baseConfig = loadConfig({}, {});
     const config: AppConfig = {
@@ -307,29 +513,113 @@ describe("Streamable HTTP transport", () => {
       const healthBody = (await healthResponse.json()) as {
         status: string;
         name: string;
+        version: string;
+        authEnabled: boolean;
         providers: Array<{ id: string }>;
       };
       assert.equal(healthBody.status, "ok");
       assert.equal(healthBody.name, "sports-schedule-mcp");
+      assert.equal(healthBody.version, "0.2.0");
+      assert.equal(healthBody.authEnabled, false);
       assert.equal(healthBody.providers[0]?.id, "mock-sports");
 
-      const getMcpResponse = await fetch(`${baseUrl}/mcp`, { method: "GET" });
-      assert.equal(getMcpResponse.status, 405);
-      const mcpErrorBody = (await getMcpResponse.json()) as {
-        jsonrpc: string;
-        error: { code: number; message: string };
-        id: null;
-      };
-      assert.equal(mcpErrorBody.jsonrpc, "2.0");
-      assert.equal(mcpErrorBody.error.code, -32000);
-      assert.equal(mcpErrorBody.id, null);
-    } finally {
-      await new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => {
-          if (err) reject(err);
-          else resolve();
-        });
+      const discoverResponse = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "server/discover",
+        },
+        body: createDiscoverPayload(),
       });
+      assert.equal(discoverResponse.status, 200);
+      const discoverBody = await parseMcpResponseBody(discoverResponse);
+      const serverInfo =
+        discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
+      assert.equal(serverInfo?.name, "sports-schedule-mcp");
+      assert.equal(serverInfo?.version, "0.2.0");
+      assert.ok(discoverBody.result?.supportedVersions?.includes("2026-07-28"));
+    } finally {
+      await closeHttpServer(httpServer);
+    }
+  });
+
+  it("enforces Bearer auth on /mcp while keeping /health public", async () => {
+    const service = createTestService();
+    const baseConfig = loadConfig({}, {});
+    const config: AppConfig = {
+      ...baseConfig,
+      transport: "http",
+      http: {
+        host: "127.0.0.1",
+        port: 0,
+        path: "/mcp",
+        authToken: "test-secret-token",
+      },
+    };
+
+    const httpServer = await startHttpServer(service, config);
+    try {
+      const address = httpServer.address() as AddressInfo;
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+
+      const healthResponse = await fetch(`${baseUrl}/health`);
+      assert.equal(healthResponse.status, 200);
+      const healthBody = (await healthResponse.json()) as {
+        status: string;
+        version: string;
+        authEnabled: boolean;
+      };
+      assert.equal(healthBody.status, "ok");
+      assert.equal(healthBody.version, "0.2.0");
+      assert.equal(healthBody.authEnabled, true);
+
+      const unauthResponse = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "server/discover",
+        },
+        body: createDiscoverPayload(),
+      });
+      assert.equal(unauthResponse.status, 401);
+      assert.equal(unauthResponse.headers.get("www-authenticate"), "Bearer");
+
+      const wrongTokenResponse = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "server/discover",
+          Authorization: "Bearer wrong-token",
+        },
+        body: createDiscoverPayload(),
+      });
+      assert.equal(wrongTokenResponse.status, 401);
+
+      const validTokenResponse = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "server/discover",
+          Authorization: "Bearer test-secret-token",
+        },
+        body: createDiscoverPayload(),
+      });
+      assert.equal(validTokenResponse.status, 200);
+      const discoverBody = await parseMcpResponseBody(validTokenResponse);
+      const serverInfo =
+        discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
+      assert.equal(serverInfo?.name, "sports-schedule-mcp");
+      assert.equal(serverInfo?.version, "0.2.0");
+    } finally {
+      await closeHttpServer(httpServer);
     }
   });
 });

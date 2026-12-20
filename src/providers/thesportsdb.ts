@@ -1,12 +1,16 @@
 import {
   type BroadcastInfo,
   type Competition,
+  type CompetitionStandings,
   type EventScore,
+  type MatchPhase,
   type ProviderResult,
   type ScheduleStatus,
+  type SourceAttribution,
   type Sport,
   type SportEvent,
   type SportsProviderAdapter,
+  type StandingRow,
   type Team,
 } from "../types.js";
 
@@ -180,6 +184,27 @@ interface TheSportsDbEventsResponse {
   events?: TheSportsDbRawEvent[] | null;
 }
 
+export interface TheSportsDbRawTableRow {
+  intRank?: string | number | null;
+  idTeam?: string | null;
+  strTeam?: string | null;
+  intPlayed?: string | number | null;
+  intWin?: string | number | null;
+  intDraw?: string | number | null;
+  intLoss?: string | number | null;
+  intGoalsFor?: string | number | null;
+  intGoalsAgainst?: string | number | null;
+  intGoalDifference?: string | number | null;
+  intPoints?: string | number | null;
+  strForm?: string | null;
+  strLeague?: string | null;
+  strSeason?: string | null;
+}
+
+interface TheSportsDbTableResponse {
+  table?: TheSportsDbRawTableRow[] | null;
+}
+
 export interface ClassifiedStatus {
   scheduleStatus: ScheduleStatus;
   scheduleStatusReason: string;
@@ -263,6 +288,63 @@ export function classifyTheSportsDbStatus(
     scheduleStatus: "confirmed",
     scheduleStatusReason: "Kickoff date and time published by TheSportsDB.",
   };
+}
+
+/**
+ * Classifies a raw TheSportsDB event's `strStatus` into a coarse `MatchPhase`.
+ */
+export function classifyTheSportsDbMatchPhase(
+  rawEvent: TheSportsDbRawEvent,
+): MatchPhase {
+  const statusText = cleanString(rawEvent.strStatus) ?? "";
+  if (!statusText) {
+    return "pre_match";
+  }
+
+  if (/\bpostponed\b/i.test(statusText) || /\bpst\b/i.test(statusText)) {
+    return "postponed";
+  }
+
+  if (/\bcancell?ed\b/i.test(statusText) || /\bcanc\b/i.test(statusText)) {
+    return "cancelled";
+  }
+
+  if (
+    /\bmatch\s+finished\b/i.test(statusText) ||
+    /\b(ft|aet)\b/i.test(statusText)
+  ) {
+    return "finished";
+  }
+
+  if (/\bpen\b/i.test(statusText)) {
+    return "penalties";
+  }
+
+  if (/\bet\b/i.test(statusText)) {
+    return "extra_time";
+  }
+
+  if (/\b(ht|half\s+time)\b/i.test(statusText)) {
+    return "halftime";
+  }
+
+  if (/\b1h\b/i.test(statusText)) {
+    return "first_half";
+  }
+
+  if (/\b2h\b/i.test(statusText)) {
+    return "second_half";
+  }
+
+  if (/\blive\b/i.test(statusText)) {
+    return "in_play";
+  }
+
+  if (/\b(ns|not\s+started|time\s+to\s+be\s+defined)\b/i.test(statusText)) {
+    return "pre_match";
+  }
+
+  return "unknown";
 }
 
 function parseIsoTimestampUtc(value: string): string | null {
@@ -584,6 +666,109 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
     };
   }
 
+  async getCompetitionStandings(
+    competitionId: string,
+    options?: {
+      sport?: Sport;
+      season?: string;
+    },
+  ): Promise<ProviderResult<CompetitionStandings | null>> {
+    const leagueId = resolveLeagueId(competitionId);
+    if (!leagueId) {
+      throw new Error("Competition ID cannot be empty.");
+    }
+
+    const requestedSeason = cleanString(options?.season);
+    const pathAndQuery = requestedSeason
+      ? `lookuptable.php?l=${encodeURIComponent(leagueId)}&s=${encodeURIComponent(requestedSeason)}`
+      : `lookuptable.php?l=${encodeURIComponent(leagueId)}`;
+
+    const url = this.buildUrl(pathAndQuery);
+    const { payload, fetchedAt, safeUrl } =
+      await this.fetchJson<TheSportsDbTableResponse>(url);
+
+    const source: SourceAttribution = {
+      provider: this.id,
+      attribution: this.attribution,
+      sourceUrl: safeUrl,
+      fetchedAt,
+    };
+
+    const rawTable = payload.table;
+    if (!Array.isArray(rawTable) || rawTable.length === 0) {
+      return {
+        data: null,
+        source,
+      };
+    }
+
+    const rows: StandingRow[] = [];
+    for (let i = 0; i < rawTable.length; i += 1) {
+      const rawRow = rawTable[i];
+      const teamName = cleanString(rawRow.strTeam);
+      if (!teamName) {
+        continue;
+      }
+
+      const teamId = cleanString(rawRow.idTeam);
+      const form = cleanString(rawRow.strForm);
+
+      rows.push({
+        position: parseScoreValue(rawRow.intRank) ?? i + 1,
+        team: {
+          ...(teamId ? { id: `${this.id}:${teamId}` } : {}),
+          name: teamName,
+        },
+        played: parseScoreValue(rawRow.intPlayed) ?? 0,
+        won: parseScoreValue(rawRow.intWin) ?? 0,
+        drawn: parseScoreValue(rawRow.intDraw) ?? 0,
+        lost: parseScoreValue(rawRow.intLoss) ?? 0,
+        goalsFor: parseScoreValue(rawRow.intGoalsFor) ?? 0,
+        goalsAgainst: parseScoreValue(rawRow.intGoalsAgainst) ?? 0,
+        goalDifference: parseScoreValue(rawRow.intGoalDifference) ?? 0,
+        points: parseScoreValue(rawRow.intPoints) ?? 0,
+        ...(form ? { form } : {}),
+      });
+    }
+
+    if (rows.length === 0) {
+      return {
+        data: null,
+        source,
+      };
+    }
+
+    const curated = LEAGUE_ID_TO_CURATED[leagueId];
+    const firstRow = rawTable[0];
+    const competitionName =
+      cleanString(firstRow?.strLeague) ??
+      curated?.name ??
+      "Unknown Competition";
+    const resolvedSeason =
+      cleanString(firstRow?.strSeason) ?? requestedSeason;
+
+    const standings: CompetitionStandings = {
+      competition: {
+        id: `${this.id}:${leagueId}`,
+        ...(curated?.code ? { code: curated.code } : {}),
+        name: competitionName,
+      },
+      ...(resolvedSeason ? { season: resolvedSeason } : {}),
+      tables: [
+        {
+          type: "TOTAL",
+          rows,
+        },
+      ],
+      source,
+    };
+
+    return {
+      data: standings,
+      source,
+    };
+  }
+
   private buildUrl(pathAndQuery: string): string {
     return `${this.baseUrl}/${encodeURIComponent(this.apiKey)}/${pathAndQuery}`;
   }
@@ -714,6 +899,7 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
 
     const { scheduleStatus, scheduleStatusReason } =
       classifyTheSportsDbStatus(rawEvent);
+    const matchPhase = classifyTheSportsDbMatchPhase(rawEvent);
     const date = cleanString(rawEvent.dateEvent) ?? null;
     const startTimeUtc = buildStartTimeUtc(rawEvent);
 
@@ -755,6 +941,7 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
       date,
       scheduleStatus,
       scheduleStatusReason,
+      matchPhase,
       ...(venue ? { venue } : {}),
       ...(score ? { score } : {}),
       ...(broadcasts ? { broadcasts } : {}),

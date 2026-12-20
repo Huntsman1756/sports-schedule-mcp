@@ -1,8 +1,10 @@
 # sports-schedule-mcp
 
-Open-source, **read-only** Model Context Protocol (MCP) server for querying sports schedules from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
+Open-source, **read-only** Model Context Protocol (MCP) server (v0.2.0) for querying multi-sport schedules, match lifecycle milestones, and standings from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
 
-In competitions like LaLiga, full matchdays are published months in advance, while exact kickoff dates and times are often confirmed only 2–3 weeks before matchday. `sports-schedule-mcp` surfaces that status explicitly (`confirmed`, `provisional`, `postponed`, `cancelled`, `finished`, `live`, `tbd`) alongside localized kickoff times, venue information, and available broadcasts so AI agents never present a provisional fixture date as a confirmed kickoff time.
+Built on `@modelcontextprotocol/server` v2, `sports-schedule-mcp` implements **MCP 2026-07-28** compliance with automatic backward compatibility for **`2025-*`** clients over both `stdio` (via `serveStdio`) and stateless `Streamable HTTP` (via `createMcpHandler`).
+
+In competitions like LaLiga, full matchdays are published months in advance, while exact kickoff dates and times are often confirmed only 2–3 weeks before matchday. `sports-schedule-mcp` surfaces that status explicitly (`confirmed`, `provisional`, `postponed`, `cancelled`, `finished`, `live`, `tbd`) alongside localized kickoff times, match lifecycle milestones, period scores, venue information, and available broadcasts so AI agents never present a provisional fixture date as a confirmed kickoff time.
 
 Starting with **Football** (LaLiga, UEFA Champions League, Premier League, Copa del Rey, Serie A, Bundesliga), the architecture is natively extensible across multiple sports including **Basketball**, **Formula 1**, **Baseball**, and **Rugby**.
 
@@ -26,6 +28,8 @@ The server ships ready to run for **Football** out of the box and supports multi
 
 Default provider priority: `football-data,thesportsdb`. When `FOOTBALL_DATA_API_KEY` is not set, `football-data` is gracefully skipped and queries automatically fall back to `thesportsdb`.
 
+> **Provider Coverage Note:** TheSportsDB's free public test key (`"123"`) only returns the next upcoming event per team or league. Adding a free `FOOTBALL_DATA_API_KEY` (**BYOK**) unlocks full-season fixtures, league standings tables, and exact `TIMED` vs. `SCHEDULED` kickoff confirmation tracking for supported football competitions.
+
 ---
 
 ## Quick Start
@@ -41,7 +45,7 @@ npm run build
 
 ### Local Mode (`stdio`)
 
-Default transport for local MCP clients (Claude Desktop, Cursor, VS Code, Hermes, Instinct, Dots, etc.):
+Default transport for local MCP clients (Claude Desktop, Cursor, VS Code, Hermes, Instinct, Dots, etc.), powered by `serveStdio` from `@modelcontextprotocol/server/stdio` (MCP `2026-07-28` with automatic `2025-*` client fallback):
 
 ```bash
 npm start
@@ -51,13 +55,21 @@ node dist/index.js
 
 ### Remote Mode (`Streamable HTTP`)
 
-Starts a **stateless** MCP Streamable HTTP server (default MCP endpoint at `/mcp`) together with a `/health` readiness endpoint:
+Starts a **stateless** MCP Streamable HTTP server via `createMcpHandler` (default MCP endpoint at `/mcp`, supporting MCP `2026-07-28` with automatic `2025-*` client fallback) together with a public `/health` readiness endpoint:
 
 ```bash
 npm run start:http
 # equivalent to:
 node dist/index.js --transport http --host 127.0.0.1 --port 3000 --path /mcp
 ```
+
+For private remote deployments, protect `/mcp` with optional HTTP Bearer authentication via `SPORTS_MCP_AUTH_TOKEN`, `--auth-token <token>`, or `http.authToken` in JSON config:
+
+```bash
+node dist/index.js --transport http --host 0.0.0.0 --port 3000 --auth-token "your-secret-token"
+```
+
+When Bearer auth is enabled, requests to `/mcp` without a valid `Authorization: Bearer <token>` header receive `401 Unauthorized`, while `GET /health` remains public for load balancers and readiness probes.
 
 Verify the health endpoint:
 
@@ -71,7 +83,9 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "protocol": "2026-07-28 (with 2025-* fallback)",
+  "authEnabled": false,
   "providers": [...]
 }
 ```
@@ -145,8 +159,9 @@ For remote MCP clients connecting over HTTPS (for example, behind a TLS reverse 
 https://your-domain.example/mcp
 ```
 
-- **Transport**: Streamable HTTP (`POST` JSON-RPC to `/mcp`, stateless mode, CORS headers enabled).
-- **Health check**: `GET https://your-domain.example/health`.
+- **Transport**: Streamable HTTP (`POST` JSON-RPC to `/mcp`, stateless mode, MCP `2026-07-28` with `2025-*` fallback, CORS headers enabled).
+- **Authentication (optional)**: If `SPORTS_MCP_AUTH_TOKEN`, `--auth-token`, or `http.authToken` is configured, include `Authorization: Bearer <token>` on requests to `/mcp`.
+- **Health check**: `GET https://your-domain.example/health` (always public, even when Bearer auth is enabled on `/mcp`).
 - **Safety hints**: All tools advertise `readOnlyHint: true`, signaling to clients that no writes or side effects occur.
 
 ### Generic MCP Agents (Hermes, Instinct, Dots, etc.)
@@ -186,6 +201,7 @@ Configuration precedence follows: **CLI flags > environment variables > JSON con
 | `SPORTS_MCP_HOST` | `127.0.0.1` | Bind host in HTTP mode. |
 | `SPORTS_MCP_PORT` | `3000` | Bind port in HTTP mode (`1`–`65535`). |
 | `SPORTS_MCP_HTTP_PATH` | `/mcp` | MCP endpoint path in HTTP mode (must start with `/`). |
+| `SPORTS_MCP_AUTH_TOKEN` | *(empty)* | Optional Bearer token protecting the HTTP MCP endpoint (`GET /health` remains public). |
 | `SPORTS_MCP_TIMEZONE` | `Europe/Madrid` | Default IANA timezone for human-readable kickoff formatting. |
 | `SPORTS_MCP_CACHE_TTL_SCHEDULES` | `900` | Cache TTL in seconds for schedules/events (minimum `10`). |
 | `SPORTS_MCP_CACHE_TTL_METADATA` | `21600` | Cache TTL in seconds for competitions and team metadata (minimum `60`). |
@@ -202,6 +218,7 @@ Configuration precedence follows: **CLI flags > environment variables > JSON con
 | `--host <host>` | HTTP bind host (default: `127.0.0.1`). |
 | `--port <port>` | HTTP bind port (default: `3000`, integer `1`–`65535`). |
 | `--path <path>` | HTTP MCP endpoint path (default: `/mcp`). |
+| `--auth-token <token>` | Optional Bearer token required on the HTTP MCP endpoint (`GET /health` stays public). |
 | `--config <file>` | Path to JSON configuration file. |
 | `--timezone <tz>` | Default IANA timezone (default: `Europe/Madrid`). |
 | `-h`, `--help` | Show CLI help message and exit. |
@@ -217,7 +234,8 @@ Validated at startup via `AppConfigSchema` in `src/config.ts`:
   "http": {
     "host": "127.0.0.1",
     "port": 3000,
-    "path": "/mcp"
+    "path": "/mcp",
+    "authToken": "optional-bearer-token"
   },
   "cache": {
     "scheduleTtlSeconds": 900,
@@ -237,13 +255,13 @@ Validated at startup via `AppConfigSchema` in `src/config.ts`:
 }
 ```
 
-> **Security tip:** Pass `FOOTBALL_DATA_API_KEY` and any private credentials through environment variables rather than storing them inside tracked JSON files.
+> **Security tip:** Pass `FOOTBALL_DATA_API_KEY`, `SPORTS_MCP_AUTH_TOKEN`, and any other private credentials through environment variables (or CLI flags) rather than storing them inside tracked JSON files.
 
 ---
 
 ## MCP Tools Reference
 
-All 5 tools expose official MCP safety annotations for read-only external queries:
+All 6 tools expose official MCP safety annotations for read-only external queries:
 
 - `readOnlyHint: true`
 - `destructiveHint: false`
@@ -257,6 +275,19 @@ All 5 tools expose official MCP safety annotations for read-only external querie
 | `get_team_schedule` | Get upcoming or recent matches for a team, explicitly distinguishing `[CONFIRMED]` from `[PROVISIONAL]` kickoff times. | `team_id` (`string`, optional, e.g. `"football-data:86"` or `"thesportsdb:133738"`); `team_name` (`string`, optional — either `team_id` or `team_name` is required); `sport` (optional, default `"football"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`50`, optional, default `15`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_competition_schedule` | Get fixtures for a competition or league, highlighting `[CONFIRMED]` vs. `[PROVISIONAL]` kickoff times. | `competition_id` (`string`, required, e.g. `"football-data:PD"` or `"thesportsdb:4335"`); `sport` (optional, default `"football"`); `round` (`string`, optional, e.g. `"31"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`100`, optional, default `20`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_event_details` | Get detailed kickoff confirmation status, local/UTC time, venue, score, and broadcasts for a specific event. | `event_id` (`string`, required, e.g. `"football-data:497410"` or `"thesportsdb:2051234"`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+| `get_competition_standings` | Get league or competition standings table(s) including points, goal difference, and recent form. | `competition_id` (`string`, required, e.g. `"football-data:PD"` or `"thesportsdb:4335"`); `sport` (optional, default `"football"`); `season` (`string`, optional, e.g. `"2025"` or `"2025-2026"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+
+### Match Lifecycle Milestones, Period Scores & Lineups
+
+Event responses (`get_team_schedule`, `get_competition_schedule`, and `get_event_details`) include rich match-state metadata when supplied by the upstream provider:
+
+- **Match lifecycle milestones (`matchPhase`)**: Tracks key match states — `pre_match`, `first_half`, `halftime`, `second_half`, `extra_time`, `penalties`, and `finished` (as well as `in_play`, `postponed`, `cancelled`, and `unknown` when finer phase data is unavailable) — without requiring minute-by-minute live event streams.
+- **Period scores (`score`)**: Reports regulation and tie-break breakdowns alongside the headline score when available:
+  - `HT` (`score.halfTime`)
+  - `FT` (`score.fullTime`)
+  - `ET` (`score.extraTime`)
+  - `PEN` (`score.penalties`)
+- **Optional lineups (`lineups`)**: When returned by the upstream source, events expose `lineups.confirmed` along with `home` and `away` `TeamLineup` objects (`formation`, `coach`, `starters`, `substitutes`). Official lineups depend entirely on the configured data provider and subscription tier — they are **not** included in Football-Data.org's free tier.
 
 ---
 
@@ -277,6 +308,7 @@ export interface SportsProviderAdapter {
   getTeamSchedule(teamId: string, options?: ...): Promise<ProviderResult<SportEvent[]>>;
   getCompetitionSchedule(competitionId: string, options?: ...): Promise<ProviderResult<SportEvent[]>>;
   getEventDetails(eventId: string): Promise<ProviderResult<SportEvent | null>>;
+  getCompetitionStandings?(competitionId: string, options?: ...): Promise<ProviderResult<CompetitionStandings | null>>;
 }
 ```
 

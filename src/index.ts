@@ -23,6 +23,7 @@ function printHelp(): void {
     "  --host <host>              HTTP bind host (default: 127.0.0.1)",
     "  --port <port>              HTTP bind port (default: 3000)",
     "  --path <path>              HTTP MCP endpoint path (default: /mcp)",
+    "  --auth-token <token>       Bearer token required on HTTP MCP endpoint",
     "  --config <file>            Path to JSON configuration file",
     "  --timezone <tz>            Default IANA timezone (default: Europe/Madrid)",
     "  -h, --help                 Show this help message and exit",
@@ -121,6 +122,17 @@ function parseCliArgs(argv: string[]): ParsedCli {
         overrides.httpPath = value;
         break;
       }
+      case "--auth-token": {
+        const { value, nextIndex } = requireFlagValue(
+          flag,
+          inlineValue,
+          argv,
+          i,
+        );
+        i = nextIndex;
+        overrides.authToken = value;
+        break;
+      }
       case "--config": {
         const { value, nextIndex } = requireFlagValue(
           flag,
@@ -177,7 +189,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  await startStdioServer(service);
+  const stdioHandle = startStdioServer(service);
+  const shutdownStdio = (): void => {
+    void stdioHandle.close().finally(() => {
+      process.exit(0);
+    });
+  };
+  process.once("SIGINT", shutdownStdio);
+  process.once("SIGTERM", shutdownStdio);
 }
 
 main().catch((error: unknown) => {

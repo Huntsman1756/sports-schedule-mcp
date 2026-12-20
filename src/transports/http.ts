@@ -1,28 +1,19 @@
+import crypto from "node:crypto";
 import http from "node:http";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { AppConfig } from "../config.js";
 import { createMcpServer, SERVER_INFO } from "../mcp/server.js";
 import { SportsScheduleService } from "../service.js";
 
-const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB
-
-class HttpBodyError extends Error {
-  readonly statusCode: number;
-  readonly rpcCode: number;
-
-  constructor(statusCode: number, rpcCode: number, message: string) {
-    super(message);
-    this.statusCode = statusCode;
-    this.rpcCode = rpcCode;
-  }
-}
+const MCP_PROTOCOL_SUMMARY = "2026-07-28 (with 2025-* fallback)";
 
 function setCorsHeaders(res: http.ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Accept, mcp-session-id, Last-Event-ID",
+    "Content-Type, Accept, Authorization, mcp-session-id, MCP-Protocol-Version, Last-Event-ID",
   );
   res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
 }
@@ -61,86 +52,56 @@ function sendJsonRpcError(
   );
 }
 
-async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
-  const contentLengthHeader = req.headers["content-length"];
-  if (contentLengthHeader !== undefined) {
-    const declaredLength = Number.parseInt(contentLengthHeader, 10);
-    if (!Number.isNaN(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-      throw new HttpBodyError(413, -32000, "Request body exceeds maximum size.");
-    }
-  }
-
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buffer.length;
-    if (totalBytes > MAX_BODY_BYTES) {
-      throw new HttpBodyError(413, -32000, "Request body exceeds maximum size.");
-    }
-    chunks.push(buffer);
-  }
-
-  const raw = Buffer.concat(chunks).toString("utf-8").trim();
-  if (raw.length === 0) {
-    throw new HttpBodyError(400, -32700, "Parse error: empty request body.");
-  }
-
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    throw new HttpBodyError(400, -32700, "Parse error: invalid JSON body.");
-  }
+function sha256Digest(value: string): Buffer {
+  return crypto.createHash("sha256").update(value, "utf8").digest();
 }
 
-async function handleMcpPost(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  service: SportsScheduleService,
-): Promise<void> {
-  let body: unknown;
-  try {
-    body = await readJsonBody(req);
-  } catch (error) {
-    if (error instanceof HttpBodyError) {
-      sendJsonRpcError(res, error.statusCode, error.rpcCode, error.message);
-      return;
-    }
-    sendJsonRpcError(res, 400, -32700, "Parse error: unable to read request body.");
-    return;
+function isBearerTokenValid(
+  authHeader: string | string[] | undefined,
+  expectedToken: string,
+): boolean {
+  const headerValue = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (!headerValue) {
+    return false;
   }
 
-  // Stateless mode: fresh McpServer and transport per POST request
-  const server = createMcpServer(service);
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-  });
-
-  res.on("close", () => {
-    void transport.close();
-    void server.close();
-  });
-
-  try {
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
-  } catch (error) {
-    console.error(`[${SERVER_INFO.name}] HTTP MCP request error:`, error);
-    if (!res.headersSent) {
-      sendJsonRpcError(res, 500, -32603, "Internal server error.");
-    }
+  const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
+  if (!match) {
+    return false;
   }
+
+  const providedToken = match[1].trim();
+  if (providedToken.length === 0) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(
+    sha256Digest(providedToken),
+    sha256Digest(expectedToken),
+  );
 }
 
 /**
- * Start a stateless Streamable HTTP MCP server with a `/health` endpoint and CORS support.
+ * Start a Streamable HTTP MCP server (MCP 2026-07-28 with 2025-* stateless fallback),
+ * including a public `/health` endpoint, CORS headers, and optional Bearer auth.
  */
 export async function startHttpServer(
   service: SportsScheduleService,
   config: AppConfig,
 ): Promise<http.Server> {
   const mcpPath = config.http.path;
+  const authToken = config.http.authToken;
+
+  const mcpHandler = createMcpHandler(() => createMcpServer(service), {
+    onerror: (err) => {
+      console.error(`[${SERVER_INFO.name}] HTTP MCP handler error:`, err);
+    },
+  });
+  const nodeMcpHandler = toNodeHandler(mcpHandler, {
+    onerror: (err) => {
+      console.error(`[${SERVER_INFO.name}] HTTP Node adapter error:`, err);
+    },
+  });
 
   const httpServer = http.createServer((req, res) => {
     setCorsHeaders(res);
@@ -163,35 +124,39 @@ export async function startHttpServer(
         status: "ok",
         name: SERVER_INFO.name,
         version: SERVER_INFO.version,
+        protocol: MCP_PROTOCOL_SUMMARY,
+        authEnabled: Boolean(authToken),
         providers: service.getConfiguredProviders(),
       });
       return;
     }
 
     if (pathname === mcpPath) {
-      if (method === "GET" || method === "DELETE") {
+      if (authToken && !isBearerTokenValid(req.headers.authorization, authToken)) {
         sendJsonRpcError(
           res,
-          405,
-          -32000,
-          "Method not allowed in stateless Streamable HTTP mode.",
-          { Allow: "POST, OPTIONS" },
+          401,
+          -32001,
+          "Unauthorized: valid Bearer token required.",
+          { "WWW-Authenticate": "Bearer" },
         );
         return;
       }
 
-      if (method === "POST") {
-        void handleMcpPost(req, res, service);
-        return;
-      }
-
-      sendJsonRpcError(res, 405, -32000, "Method not allowed.", {
-        Allow: "POST, OPTIONS",
+      void nodeMcpHandler(req, res).catch((error: unknown) => {
+        console.error(`[${SERVER_INFO.name}] HTTP MCP request error:`, error);
+        if (!res.headersSent) {
+          sendJsonRpcError(res, 500, -32603, "Internal server error.");
+        }
       });
       return;
     }
 
     sendJson(res, 404, { error: "Not found" });
+  });
+
+  httpServer.on("close", () => {
+    void mcpHandler.close();
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -210,7 +175,7 @@ export async function startHttpServer(
   });
 
   console.error(
-    `[${SERVER_INFO.name}] v${SERVER_INFO.version} listening on http://${config.http.host}:${config.http.port}${mcpPath} (health: /health)`,
+    `[${SERVER_INFO.name}] v${SERVER_INFO.version} listening on http://${config.http.host}:${config.http.port}${mcpPath} (health: /health, auth: ${authToken ? "bearer" : "disabled"})`,
   );
 
   return httpServer;

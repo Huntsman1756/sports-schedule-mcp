@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  classifyFootballDataMatchPhase,
   classifyFootballDataStatus,
   FootballDataAdapter,
 } from "../src/providers/football-data.js";
 import {
+  classifyTheSportsDbMatchPhase,
   classifyTheSportsDbStatus,
   TheSportsDBAdapter,
 } from "../src/providers/thesportsdb.js";
@@ -53,6 +55,57 @@ describe("classifyFootballDataStatus", () => {
     assert.equal(
       classifyFootballDataStatus(undefined, undefined).scheduleStatus,
       "tbd",
+    );
+  });
+});
+
+describe("classifyFootballDataMatchPhase", () => {
+  it("maps TIMED, PAUSED, IN_PLAY durations, and FINISHED accurately", () => {
+    assert.equal(classifyFootballDataMatchPhase("TIMED"), "pre_match");
+    assert.equal(classifyFootballDataMatchPhase("PAUSED"), "halftime");
+    assert.equal(
+      classifyFootballDataMatchPhase("IN_PLAY", { duration: "EXTRA_TIME" }),
+      "extra_time",
+    );
+    assert.equal(
+      classifyFootballDataMatchPhase("IN_PLAY", {
+        duration: "PENALTY_SHOOTOUT",
+      }),
+      "penalties",
+    );
+    assert.equal(classifyFootballDataMatchPhase("FINISHED"), "finished");
+  });
+});
+
+describe("classifyTheSportsDbMatchPhase", () => {
+  it("maps 1H, HT, 2H, ET, PEN, FT, and NS statuses accurately", () => {
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "1H" }),
+      "first_half",
+    );
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "HT" }),
+      "halftime",
+    );
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "2H" }),
+      "second_half",
+    );
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "ET" }),
+      "extra_time",
+    );
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "PEN" }),
+      "penalties",
+    );
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "FT" }),
+      "finished",
+    );
+    assert.equal(
+      classifyTheSportsDbMatchPhase({ strStatus: "NS" }),
+      "pre_match",
     );
   });
 });
@@ -232,6 +285,162 @@ describe("FootballDataAdapter", () => {
     const res = await adapter.getEventDetails("football-data:999999");
     assert.equal(res.data, null);
   });
+
+  it("maps enriched period scores and optional lineups in getEventDetails", async () => {
+    const adapter = new FootballDataAdapter({
+      apiKey: "secret-fd-token",
+      fetchFn: async () =>
+        jsonResponse({
+          id: 497410,
+          utcDate: "2026-04-26T19:00:00Z",
+          status: "FINISHED",
+          matchday: 33,
+          competition: { id: 2014, code: "PD", name: "Primera Division" },
+          season: { startDate: "2025-08-15", endDate: "2026-05-25" },
+          homeTeam: {
+            id: 86,
+            name: "Real Madrid CF",
+            formation: "4-3-3",
+            coach: { id: 1, name: "Carlo Ancelotti" },
+            lineup: [
+              { id: 10, name: "Thibaut Courtois" },
+              { id: 11, name: "Vinicius Junior" },
+            ],
+            bench: [{ id: 12, name: "Luka Modric" }],
+          },
+          awayTeam: {
+            id: 81,
+            name: "FC Barcelona",
+            formation: "4-2-3-1",
+            coach: { id: 2, name: "Hansi Flick" },
+            lineup: [{ id: 20, name: "Marc-Andre ter Stegen" }],
+            bench: [{ id: 21, name: "Gavi" }],
+          },
+          score: {
+            duration: "REGULAR",
+            halfTime: { home: 1, away: 0 },
+            fullTime: { home: 2, away: 1 },
+          },
+        }),
+    });
+
+    const res = await adapter.getEventDetails("football-data:497410");
+    assert.ok(res.data);
+    assert.equal(res.data.matchPhase, "finished");
+    assert.deepEqual(res.data.score, {
+      home: 2,
+      away: 1,
+      halfTime: { home: 1, away: 0 },
+      fullTime: { home: 2, away: 1 },
+    });
+    assert.deepEqual(res.data.lineups, {
+      confirmed: true,
+      home: {
+        formation: "4-3-3",
+        coach: "Carlo Ancelotti",
+        starters: ["Thibaut Courtois", "Vinicius Junior"],
+        substitutes: ["Luka Modric"],
+      },
+      away: {
+        formation: "4-2-3-1",
+        coach: "Hansi Flick",
+        starters: ["Marc-Andre ter Stegen"],
+        substitutes: ["Gavi"],
+      },
+    });
+  });
+
+  it("filters TOTAL table in getCompetitionStandings and returns null on HTTP 404", async () => {
+    const adapter = new FootballDataAdapter({
+      apiKey: "secret-fd-token",
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/competitions/UNKNOWN/standings")) {
+          return jsonResponse({ message: "Not found" }, { status: 404 });
+        }
+
+        return jsonResponse({
+          competition: { id: 2014, code: "PD", name: "Primera Division" },
+          season: { startDate: "2025-08-15", endDate: "2026-05-25" },
+          standings: [
+            {
+              stage: "REGULAR_SEASON",
+              type: "TOTAL",
+              table: [
+                {
+                  position: 1,
+                  team: {
+                    id: 86,
+                    name: "Real Madrid CF",
+                    shortName: "Real Madrid",
+                    tla: "RMA",
+                  },
+                  playedGames: 30,
+                  won: 22,
+                  draw: 5,
+                  lost: 3,
+                  goalsFor: 65,
+                  goalsAgainst: 24,
+                  goalDifference: 41,
+                  points: 71,
+                  form: "W,W,D,W,W",
+                },
+              ],
+            },
+            {
+              stage: "REGULAR_SEASON",
+              type: "HOME",
+              table: [
+                {
+                  position: 1,
+                  team: { id: 86, name: "Real Madrid CF" },
+                  playedGames: 15,
+                  won: 13,
+                  draw: 1,
+                  lost: 1,
+                  goalsFor: 38,
+                  goalsAgainst: 10,
+                  goalDifference: 28,
+                  points: 40,
+                },
+              ],
+            },
+          ],
+        });
+      },
+    });
+
+    const res = await adapter.getCompetitionStandings("football-data:PD");
+    assert.ok(res.data);
+    assert.equal(res.data.competition.id, "football-data:PD");
+    assert.equal(res.data.competition.code, "PD");
+    assert.equal(res.data.season, "2025/2026");
+    assert.equal(res.data.tables.length, 1);
+    assert.equal(res.data.tables[0].type, "TOTAL");
+    assert.deepEqual(res.data.tables[0].rows[0], {
+      position: 1,
+      team: {
+        id: "football-data:86",
+        name: "Real Madrid CF",
+        shortName: "Real Madrid",
+        tla: "RMA",
+      },
+      played: 30,
+      won: 22,
+      drawn: 5,
+      lost: 3,
+      goalsFor: 65,
+      goalsAgainst: 24,
+      goalDifference: 41,
+      points: 71,
+      form: "W,W,D,W,W",
+    });
+
+    const notFoundRes = await adapter.getCompetitionStandings(
+      "football-data:UNKNOWN",
+    );
+    assert.equal(notFoundRes.data, null);
+  });
 });
 
 describe("TheSportsDBAdapter", () => {
@@ -373,5 +582,96 @@ describe("TheSportsDBAdapter", () => {
 
     const result = await adapter.searchTeams("Real Madrid", "football");
     assert.ok(result.source.sourceUrl?.includes("/123/searchteams.php"));
+  });
+
+  it("maps competition standings table rows and redacts custom API key", async () => {
+    const customKey = "standings-secret-key-99";
+    const requestedUrls: string[] = [];
+
+    const adapter = new TheSportsDBAdapter({
+      apiKey: customKey,
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        return jsonResponse({
+          table: [
+            {
+              intRank: "1",
+              idTeam: "133738",
+              strTeam: "Real Madrid",
+              intPlayed: "30",
+              intWin: "22",
+              intDraw: "5",
+              intLoss: "3",
+              intGoalsFor: "65",
+              intGoalsAgainst: "24",
+              intGoalDifference: "41",
+              intPoints: "71",
+              strForm: "WWDWW",
+              strLeague: "Spanish La Liga",
+              strSeason: "2025-2026",
+            },
+            {
+              intRank: "2",
+              idTeam: "133739",
+              strTeam: "Barcelona",
+              intPlayed: "30",
+              intWin: "21",
+              intDraw: "4",
+              intLoss: "5",
+              intGoalsFor: "60",
+              intGoalsAgainst: "27",
+              intGoalDifference: "33",
+              intPoints: "67",
+              strForm: "WWLWW",
+              strLeague: "Spanish La Liga",
+              strSeason: "2025-2026",
+            },
+          ],
+        });
+      },
+    });
+
+    const result = await adapter.getCompetitionStandings("thesportsdb:4335", {
+      season: "2025-2026",
+    });
+
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(
+      requestedUrls[0].includes(
+        `/${customKey}/lookuptable.php?l=4335&s=2025-2026`,
+      ),
+    );
+    assert.ok(result.data);
+    assert.deepEqual(result.data.competition, {
+      id: "thesportsdb:4335",
+      code: "PD",
+      name: "Spanish La Liga",
+    });
+    assert.equal(result.data.season, "2025-2026");
+    assert.equal(result.data.tables.length, 1);
+    assert.equal(result.data.tables[0].type, "TOTAL");
+    assert.deepEqual(result.data.tables[0].rows[0], {
+      position: 1,
+      team: { id: "thesportsdb:133738", name: "Real Madrid" },
+      played: 30,
+      won: 22,
+      drawn: 5,
+      lost: 3,
+      goalsFor: 65,
+      goalsAgainst: 24,
+      goalDifference: 41,
+      points: 71,
+      form: "WWDWW",
+    });
+    assert.equal(result.data.tables[0].rows[1].position, 2);
+    assert.equal(result.data.tables[0].rows[1].points, 67);
+
+    assert.ok(result.source.sourceUrl);
+    assert.ok(!result.source.sourceUrl.includes(customKey));
+    assert.ok(result.source.sourceUrl.includes("/[REDACTED]/"));
+    assert.ok(result.data.source.sourceUrl);
+    assert.ok(!result.data.source.sourceUrl.includes(customKey));
+    assert.ok(result.data.source.sourceUrl.includes("/[REDACTED]/"));
   });
 });

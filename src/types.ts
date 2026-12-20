@@ -22,6 +22,24 @@ export type ScheduleStatus =
   | "live"
   | "tbd";
 
+/**
+ * Coarse-grained match lifecycle phase for milestone tracking
+ * (kickoff, halftime, second half, extra time, penalties, full-time)
+ * without requiring minute-by-minute live feeds.
+ */
+export type MatchPhase =
+  | "pre_match"
+  | "first_half"
+  | "halftime"
+  | "second_half"
+  | "in_play"
+  | "extra_time"
+  | "penalties"
+  | "finished"
+  | "postponed"
+  | "cancelled"
+  | "unknown";
+
 export interface SourceAttribution {
   provider: string;
   attribution: string;
@@ -56,9 +74,31 @@ export interface BroadcastInfo {
   notes?: string;
 }
 
+export interface PeriodScore {
+  home: number | null;
+  away: number | null;
+}
+
 export interface EventScore {
   home: number | null;
   away: number | null;
+  halfTime?: PeriodScore;
+  fullTime?: PeriodScore;
+  extraTime?: PeriodScore;
+  penalties?: PeriodScore;
+}
+
+export interface TeamLineup {
+  formation?: string;
+  coach?: string;
+  starters: string[];
+  substitutes?: string[];
+}
+
+export interface EventLineups {
+  confirmed: boolean;
+  home?: TeamLineup;
+  away?: TeamLineup;
 }
 
 export interface SportEvent {
@@ -89,9 +129,49 @@ export interface SportEvent {
   scheduleStatus: ScheduleStatus;
   /** Human-readable explanation of why a match is provisional or confirmed. */
   scheduleStatusReason?: string;
+  /** Coarse match lifecycle phase (kickoff, halftime, extra time, full-time). */
+  matchPhase?: MatchPhase;
   venue?: string;
   score?: EventScore;
+  lineups?: EventLineups;
   broadcasts?: BroadcastInfo[];
+  source: SourceAttribution;
+}
+
+export interface StandingRow {
+  position: number;
+  team: {
+    id?: string;
+    name: string;
+    shortName?: string;
+    tla?: string;
+  };
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDifference: number;
+  points: number;
+  form?: string;
+}
+
+export interface StandingTable {
+  stage?: string;
+  type?: string; // e.g. "TOTAL", "HOME", "AWAY"
+  group?: string;
+  rows: StandingRow[];
+}
+
+export interface CompetitionStandings {
+  competition: {
+    id: string;
+    code?: string;
+    name: string;
+  };
+  season?: string;
+  tables: StandingTable[];
   source: SourceAttribution;
 }
 
@@ -115,6 +195,12 @@ export interface CompetitionScheduleQuery {
   confirmedOnly?: boolean;
   limit?: number;
   timezone?: string;
+}
+
+export interface CompetitionStandingsQuery {
+  competitionId: string;
+  sport?: Sport;
+  season?: string;
 }
 
 export interface ProviderResult<T> {
@@ -157,4 +243,12 @@ export interface SportsProviderAdapter {
   ): Promise<ProviderResult<SportEvent[]>>;
 
   getEventDetails(eventId: string): Promise<ProviderResult<SportEvent | null>>;
+
+  getCompetitionStandings?(
+    competitionId: string,
+    options?: {
+      sport?: Sport;
+      season?: string;
+    },
+  ): Promise<ProviderResult<CompetitionStandings | null>>;
 }

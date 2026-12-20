@@ -3,6 +3,8 @@ import type { AppConfig } from "./config.js";
 import type {
   Competition,
   CompetitionScheduleQuery,
+  CompetitionStandings,
+  CompetitionStandingsQuery,
   SourceAttribution,
   Sport,
   SportEvent,
@@ -565,6 +567,150 @@ export class SportsScheduleService {
           events: processed,
           sources: deduplicateSources(fetchResult.sources),
           warnings: fetchResult.warnings,
+        };
+      },
+    );
+
+    return value;
+  }
+
+  async getCompetitionStandings(query: CompetitionStandingsQuery): Promise<{
+    standings: CompetitionStandings | null;
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const competitionId = query.competitionId.trim();
+    if (!competitionId) {
+      throw new Error("competitionId must be provided.");
+    }
+
+    const season = query.season?.trim() || undefined;
+    const cacheKey = `competition-standings:${JSON.stringify({
+      competitionId,
+      sport: query.sport ?? null,
+      season: season ?? null,
+    })}`;
+
+    const { value } = await this.cache.getOrSet(
+      cacheKey,
+      this.config.cache.scheduleTtlSeconds,
+      async () => {
+        const parsed = parsePrefixedId(competitionId);
+
+        if (parsed) {
+          const targetProvider = this.providers.find(
+            (provider) => provider.id === parsed.providerId,
+          );
+
+          if (!targetProvider) {
+            return {
+              standings: null,
+              sources: [],
+              warnings: [
+                `No provider registered with id "${parsed.providerId}".`,
+              ],
+            };
+          }
+
+          if (!targetProvider.isConfigured()) {
+            return {
+              standings: null,
+              sources: [],
+              warnings: [
+                `Provider "${parsed.providerId}" is not configured.`,
+              ],
+            };
+          }
+
+          if (typeof targetProvider.getCompetitionStandings !== "function") {
+            return {
+              standings: null,
+              sources: [],
+              warnings: [
+                `Provider "${parsed.providerId}" does not support competition standings.`,
+              ],
+            };
+          }
+
+          const result = await targetProvider.getCompetitionStandings(
+            parsed.rawId,
+            {
+              sport: query.sport,
+              season,
+            },
+          );
+
+          return {
+            standings: result.data,
+            sources: deduplicateSources([result.source]),
+            warnings: result.warnings ? [...result.warnings] : [],
+          };
+        }
+
+        const targetSport: Sport = query.sport ?? "football";
+        const activeForSport = this.getActiveProviders(targetSport);
+        const eligible = activeForSport.filter(
+          (
+            provider,
+          ): provider is SportsProviderAdapter & {
+            getCompetitionStandings: NonNullable<
+              SportsProviderAdapter["getCompetitionStandings"]
+            >;
+          } => typeof provider.getCompetitionStandings === "function",
+        );
+
+        if (eligible.length === 0) {
+          return {
+            standings: null,
+            sources: [],
+            warnings: [
+              activeForSport.length === 0
+                ? `No configured provider supports sport "${targetSport}".`
+                : `No configured provider supporting sport "${targetSport}" supports competition standings.`,
+            ],
+          };
+        }
+
+        const sources: SourceAttribution[] = [];
+        const warnings: string[] = [];
+        let successCount = 0;
+
+        for (const provider of eligible) {
+          try {
+            const result = await provider.getCompetitionStandings(
+              competitionId,
+              {
+                sport: targetSport,
+                season,
+              },
+            );
+            successCount += 1;
+            sources.push(result.source);
+            if (result.warnings) {
+              warnings.push(...result.warnings);
+            }
+            if (result.data !== null) {
+              return {
+                standings: result.data,
+                sources: deduplicateSources(sources),
+                warnings,
+              };
+            }
+          } catch (error) {
+            warnings.push(
+              `Provider "${provider.id}" failed: ${getErrorMessage(error)}`,
+            );
+          }
+        }
+
+        if (successCount === 0) {
+          throw new Error(`All providers failed: ${warnings.join("; ")}`);
+        }
+
+        return {
+          standings: null,
+          sources: deduplicateSources(sources),
+          warnings,
         };
       },
     );
