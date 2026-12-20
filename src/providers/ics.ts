@@ -416,7 +416,6 @@ export function parseIcsEvents(
       source: {
         provider: PROVIDER_ID,
         attribution: `Schedule provided by public iCalendar feed: ${feed.name}`,
-        sourceUrl: feed.url,
         fetchedAt,
       },
     };
@@ -537,7 +536,7 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
     if (!feed || (options?.sport && feed.sport !== options.sport)) {
       return {
         data: [],
-        source: this.buildSource(feed?.url),
+        source: this.buildSource(),
       };
     }
 
@@ -550,7 +549,7 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
 
     return {
       data: events,
-      source: this.buildSource(feed.url, fetchedAt),
+      source: this.buildSource(fetchedAt),
     };
   }
 
@@ -568,7 +567,7 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
     if (!feed || (options?.sport && feed.sport !== options.sport)) {
       return {
         data: [],
-        source: this.buildSource(feed?.url),
+        source: this.buildSource(),
       };
     }
 
@@ -581,7 +580,7 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
 
     return {
       data: events,
-      source: this.buildSource(feed.url, fetchedAt),
+      source: this.buildSource(fetchedAt),
     };
   }
 
@@ -613,7 +612,7 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
 
     return {
       data: matched,
-      source: this.buildSource(feed.url, fetchedAt),
+      source: this.buildSource(fetchedAt),
     };
   }
 
@@ -627,13 +626,11 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
   }
 
   private buildSource(
-    sourceUrl?: string,
     fetchedAt = new Date().toISOString(),
   ): SourceAttribution {
     return {
       provider: this.id,
       attribution: this.attribution,
-      ...(sourceUrl ? { sourceUrl } : {}),
       fetchedAt,
     };
   }
@@ -641,10 +638,11 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
   private async fetchFeedText(url: string): Promise<string> {
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
       throw new Error(
-        `Unsafe ICS feed URL "${url}": only http:// and https:// URLs are allowed.`,
+        `Unsafe ICS feed URL: only http:// and https:// URLs are allowed.`,
       );
     }
 
+    // A feed URL may contain a private subscription token.
     const response = await this.fetchFn(url, {
       method: "GET",
       headers: {
@@ -652,11 +650,13 @@ export class IcsProviderAdapter implements SportsProviderAdapter {
         Accept: "text/calendar, text/plain;q=0.9, */*;q=0.1",
       },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }).catch(() => {
+      throw new Error("ICS feed request failed");
     });
 
     if (!response.ok) {
       throw new Error(
-        `ICS feed request failed (${url}): HTTP ${response.status} ${response.statusText}`,
+        `ICS feed request failed: HTTP ${response.status}`,
       );
     }
 
