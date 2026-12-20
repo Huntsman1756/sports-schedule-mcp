@@ -1,5 +1,6 @@
 # sports-schedule-mcp
 
+[![npm](https://img.shields.io/npm/v/sports-schedule-mcp.svg)](https://www.npmjs.com/package/sports-schedule-mcp)
 [![CI](https://github.com/Huntsman1756/sports-schedule-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Huntsman1756/sports-schedule-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
@@ -15,7 +16,7 @@ Only connect calendars intended for your agent. Events can include identifying d
 
 Give an agent with terminal access and permission to configure your MCP client this prompt.
 
-> Install https://github.com/Huntsman1756/sports-schedule-mcp using the repository’s SKILL.md. Keep existing servers, verify the tool list and answer this question. When does Real Betis play next? Show which kickoffs are confirmed.
+> Install `sports-schedule-mcp` using `npx -y sports-schedule-mcp` and follow its `SKILL.md` instructions. Keep existing servers, verify the tool list, and answer this question: When does Real Betis play next? Show which kickoffs are confirmed.
 
 Built on `@modelcontextprotocol/server` v2, `sports-schedule-mcp` implements **MCP 2026-07-28** compliance with automatic backward compatibility for **`2025-*`** clients over both `stdio` (via `serveStdio`) and stateless `Streamable HTTP` (via `createMcpHandler`).
 
@@ -73,35 +74,29 @@ Default provider priority: `football-data,jolpica-f1,ics,thesportsdb`. When `FOO
 
 ## Quick Start
 
-Requires Node.js 20 or later and Git.
+Requires Node.js 20 or later. Run directly from npm with zero cloning or manual build:
 
 ```bash
-git clone https://github.com/Huntsman1756/sports-schedule-mcp.git
-cd sports-schedule-mcp
-npm ci
-npm run build
+npx -y sports-schedule-mcp
 ```
 
 ### Terminal access without an MCP client
 
 ```bash
-node dist/index.js tools
-echo '{"sport":"basketball"}' | node dist/index.js call list_competitions -
+npx -y sports-schedule-mcp tools
+echo '{"sport":"basketball"}' | npx -y sports-schedule-mcp call list_competitions -
 ```
 
-The CLI prints JSON. Pass an object as the last argument or use `-` to read UTF-8 JSON from stdin. Errors return a nonzero exit code. To test a local package, run `npm pack` and then `npx --yes --package="/path/to/package.tgz" sports-schedule-mcp tools`.
+The CLI prints JSON. Pass an object as the last argument or use `-` to read UTF-8 JSON from stdin. Errors return a nonzero exit code.
 
 For browser clients, set `SPORTS_MCP_ALLOWED_ORIGIN` to the exact origin, such as `https://agent.example`, without a trailing slash. Clients without an Origin header need no origin setting.
-
 
 ### Local Mode (`stdio`)
 
 Default transport for local MCP clients (Claude Desktop, Cursor, VS Code, Hermes, Instinct, Dots, etc.), powered by `serveStdio` from `@modelcontextprotocol/server/stdio` (MCP `2026-07-28` with automatic `2025-*` client fallback):
 
 ```bash
-npm start
-# or directly after building:
-node dist/index.js
+npx -y sports-schedule-mcp
 ```
 
 ### Remote Mode (`Streamable HTTP`)
@@ -109,15 +104,13 @@ node dist/index.js
 Starts a **stateless** MCP Streamable HTTP server via `createMcpHandler` (default MCP endpoint at `/mcp`, supporting MCP `2026-07-28` with automatic `2025-*` client fallback) together with a public `/health` readiness endpoint:
 
 ```bash
-npm run start:http
-# equivalent to:
-node dist/index.js --transport http --host 127.0.0.1 --port 3000 --path /mcp
+npx -y sports-schedule-mcp --transport http --host 127.0.0.1 --port 3000 --path /mcp
 ```
 
 For private remote deployments, protect `/mcp` with optional HTTP Bearer authentication via `SPORTS_MCP_AUTH_TOKEN`, `--auth-token <token>`, or `http.authToken` in JSON config:
 
 ```bash
-node dist/index.js --transport http --host 0.0.0.0 --port 3000 --auth-token "your-secret-token"
+npx -y sports-schedule-mcp --transport http --host 0.0.0.0 --port 3000 --auth-token "your-secret-token"
 ```
 
 When Bearer auth is enabled, requests to `/mcp` without a valid `Authorization: Bearer <token>` header receive `401 Unauthorized`, while `GET /health` remains public for load balancers and readiness probes.
@@ -134,7 +127,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
@@ -143,11 +136,24 @@ Expected response (`200 OK`):
 
 > **Note:** In stateless Streamable HTTP mode, MCP requests are sent via `POST` to the configured MCP path (`/mcp`). `GET` and `DELETE` requests on `/mcp` return `405 Method Not Allowed`.
 
+### For Developers (From Source)
+
+To contribute, run the test suite, or build from a local checkout (requires Node.js 20 or later and Git):
+
+```bash
+git clone https://github.com/Huntsman1756/sports-schedule-mcp.git
+cd sports-schedule-mcp
+npm install
+npm run build
+```
+
+Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.5.1.tgz" sports-schedule-mcp tools`.
+
 ---
 
 ## Client Configuration Snippets
 
-Replace `/path/to/sports-schedule-mcp/dist/index.js` with the path where you built the repository. To enable Football-Data.org, add `"FOOTBALL_DATA_API_KEY": "your_api_key"` inside the `env` object.
+All standard MCP clients can run `sports-schedule-mcp` directly via `npx` with no manual installation or build step. To enable Football-Data.org (optional BYOK), add `"FOOTBALL_DATA_API_KEY": "your_api_key"` inside the `env` object.
 
 ### Claude Desktop (`stdio`)
 
@@ -157,8 +163,8 @@ In `claude_desktop_config.json`:
 {
   "mcpServers": {
     "sports-schedule-mcp": {
-      "command": "node",
-      "args": ["/path/to/sports-schedule-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "sports-schedule-mcp"],
       "env": {
         "SPORTS_MCP_TIMEZONE": "Europe/Madrid"
       }
@@ -175,8 +181,8 @@ In `claude_desktop_config.json`:
 {
   "mcpServers": {
     "sports-schedule-mcp": {
-      "command": "node",
-      "args": ["/path/to/sports-schedule-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "sports-schedule-mcp"],
       "env": {
         "SPORTS_MCP_TIMEZONE": "Europe/Madrid"
       }
@@ -189,7 +195,7 @@ In `claude_desktop_config.json`:
 
 #### Option B: `Streamable HTTP` (local background process or remote server)
 
-With `sports-schedule-mcp` running via `npm run start:http`:
+With `sports-schedule-mcp` running via `npx -y sports-schedule-mcp --transport http`:
 
 ```json
 {
@@ -222,9 +228,10 @@ Example `stdio` configuration (e.g., `~/.hermes/config.yaml` or equivalent agent
 ```yaml
 mcp_servers:
   sports-schedule-mcp:
-    command: node
+    command: npx
     args:
-      - /path/to/sports-schedule-mcp/dist/index.js
+      - -y
+      - sports-schedule-mcp
     env:
       SPORTS_MCP_TIMEZONE: Europe/Madrid
       # FOOTBALL_DATA_API_KEY: "" # Optional BYOK

@@ -2,6 +2,8 @@
 
 > Find fixtures, standings and results across 14 sports. Check whether kickoff times are confirmed before exporting events to a calendar.
 
+Run directly via npm: `npx -y sports-schedule-mcp` (MCP `stdio`) or `npx -y sports-schedule-mcp tools` (CLI).
+
 - [Setup and tool reference](README.md)
 - [Agent instructions](SKILL.md)
 - [Automation examples](examples/automations.md)

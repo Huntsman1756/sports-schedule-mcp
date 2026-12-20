@@ -1,6 +1,6 @@
 {
   "name": "sports-schedule-mcp",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Open-source, read-only Model Context Protocol (MCP) server for multi-sport schedules, match phases, and standings with confirmed vs. provisional kickoff tracking.",
   "license": "MIT",
   "repository": {

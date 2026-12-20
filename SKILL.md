@@ -7,9 +7,11 @@ description: Find fixtures, standings and results across 14 sports. Check whethe
 
 ## Setup
 
-From the repository root with Node.js 20 or later, run `npm ci` and `npm run build`. Register `node` with the absolute path to `dist/index.js` as its argument over stdio. Preserve existing client settings. Check that `tools/list` includes `list_competitions`.
+Requires Node.js 20 or later. Register `npx` with `["-y", "sports-schedule-mcp"]` as its arguments over `stdio` (no cloning or manual build required). Preserve existing client settings. Check that `tools/list` includes `list_competitions`.
 
-With terminal access only, run `node dist/index.js tools` to inspect input schemas. Run `node dist/index.js call list_competitions -` with `{"sport":"basketball"}` on stdin. Check `isError` before using `structuredContent`.
+With terminal access only, run `npx -y sports-schedule-mcp tools` to inspect input schemas. Run `npx -y sports-schedule-mcp call list_competitions -` with `{"sport":"basketball"}` on stdin. Check `isError` before using `structuredContent`.
+
+*(Optional developer fallback: if running from a local source checkout, run `npm install && npm run build` and use `node dist/index.js` instead of `npx -y sports-schedule-mcp`.)*
 
 ## Answering questions
 

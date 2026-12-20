@@ -4,6 +4,11 @@ All notable changes to `sports-schedule-mcp` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-20
+
+- Update `README.md`, `SKILL.md`, `llms.txt`, and `examples/automations.md` to make `npx -y sports-schedule-mcp` the primary installation and execution method, moving source-build instructions into a secondary developer section.
+- Add the npm version badge to `README.md`.
+
 ## [0.5.0] - 2026-12-20
 
 - Add JSON commands `tools` and `call`, agent instructions and automation examples.
