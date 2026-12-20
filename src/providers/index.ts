@@ -1,6 +1,7 @@
 import type { AppConfig } from "../config.js";
 import type { SportsProviderAdapter } from "../types.js";
 import { FootballDataAdapter } from "./football-data.js";
+import { IcsProviderAdapter } from "./ics.js";
 import { JolpicaF1Adapter } from "./jolpica-f1.js";
 import { TheSportsDBAdapter } from "./thesportsdb.js";
 
@@ -26,6 +27,13 @@ export function createProviders(
       "jolpica-f1",
       new JolpicaF1Adapter({
         baseUrl: config.providers.jolpicaF1.baseUrl,
+        fetchFn,
+      }),
+    ],
+    [
+      "ics",
+      new IcsProviderAdapter({
+        feeds: config.providers.ics.feeds,
         fetchFn,
       }),
     ],

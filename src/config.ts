@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { SUPPORTED_SPORTS } from "./types.js";
 
 export const TransportModeSchema = z.enum(["stdio", "http"]);
 export type TransportMode = z.infer<typeof TransportModeSchema>;
@@ -35,13 +36,34 @@ const JolpicaF1ConfigSchema = z.object({
   baseUrl: z.string().url().default("https://api.jolpi.ca/ergast/f1"),
 });
 
+export const IcsFeedConfigSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sport: z.enum(SUPPORTED_SPORTS).default("football"),
+  url: z
+    .string()
+    .url()
+    .refine(
+      (u) => u.startsWith("https://") || u.startsWith("http://"),
+      "ICS feed URL must use http:// or https://",
+    ),
+  teamName: z.string().min(1).optional(),
+});
+
+export type IcsFeedConfig = z.infer<typeof IcsFeedConfigSchema>;
+
+const IcsConfigSchema = z.object({
+  feeds: z.array(IcsFeedConfigSchema).default([]),
+});
+
 const ProvidersConfigSchema = z.object({
   priority: z
     .array(z.string().min(1))
     .min(1)
-    .default(["football-data", "jolpica-f1", "thesportsdb"]),
+    .default(["football-data", "jolpica-f1", "ics", "thesportsdb"]),
   footballData: FootballDataConfigSchema.prefault({}),
   jolpicaF1: JolpicaF1ConfigSchema.prefault({}),
+  ics: IcsConfigSchema.prefault({}),
   theSportsDb: TheSportsDbConfigSchema.prefault({}),
 });
 
@@ -74,6 +96,15 @@ function parseOptionalInt(value: string | undefined): number | undefined {
 function parseOptionalString(value: string | undefined): string | undefined {
   if (!value || value.trim() === "") return undefined;
   return value.trim();
+}
+
+function parseOptionalIcsFeeds(value: string | undefined): unknown[] | undefined {
+  if (!value || value.trim() === "") return undefined;
+  const parsed: unknown = JSON.parse(value);
+  if (!Array.isArray(parsed)) {
+    throw new Error("SPORTS_MCP_ICS_FEEDS must be a JSON array of feed objects.");
+  }
+  return parsed;
 }
 
 function readJsonConfigFile(filePath: string): Record<string, unknown> {
@@ -137,6 +168,10 @@ export function loadConfig(
     fileProviders.jolpicaF1 !== null
       ? (fileProviders.jolpicaF1 as Record<string, unknown>)
       : {};
+  const fileIcs =
+    typeof fileProviders.ics === "object" && fileProviders.ics !== null
+      ? (fileProviders.ics as Record<string, unknown>)
+      : {};
 
   const merged = {
     ...fileConfig,
@@ -176,6 +211,12 @@ export function loadConfig(
         ...fileJolpicaF1,
         ...stripUndefined({
           baseUrl: parseOptionalString(env.JOLPICA_F1_BASE_URL),
+        }),
+      },
+      ics: {
+        ...fileIcs,
+        ...stripUndefined({
+          feeds: parseOptionalIcsFeeds(env.SPORTS_MCP_ICS_FEEDS),
         }),
       },
       theSportsDb: {

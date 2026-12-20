@@ -4,6 +4,14 @@ All notable changes to `sports-schedule-mcp` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-20
+
+### Added
+- **Smart team nickname/alias search & 10-league cached Football-Data lookup**: Added accent-insensitive team alias resolution (`Barça`, `Atleti`, `Inter`, `PSG`, `Man Utd`, etc.) in `src/aliases.ts` and expanded `football-data` free-tier team search across 10 competitions (`PD`, `CL`, `PL`, `SA`, `BL1`, `FL1`, `DED`, `PPL`, `ELC`, `BSA`) backed by an in-memory competition-teams cache (6-hour TTL).
+- **Custom ICS Feeds provider (`ics`)**: Added generic public iCalendar (`.ics`) adapter (`SPORTS_MCP_ICS_FEEDS` / `providers.ics.feeds`) so users can plug in any public club or league `.ics` URL for unsupported or local competitions (e.g., futsal, padel, lower divisions) with zero scraping.
+- **`export_schedule_ics` read-only MCP tool**: Added 7th read-only tool generating RFC 5545 `.ics` calendar blocks and 1-click Google Calendar links while clearly marking `[PROVISIONAL]` fixtures.
+- **npm distribution & publish workflow**: Added `bin` entry for single-command `npx -y sports-schedule-mcp` usage and `.github/workflows/publish.yml` with npm provenance and `NPM_TOKEN` support.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

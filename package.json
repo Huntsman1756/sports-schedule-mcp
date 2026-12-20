@@ -1,6 +1,6 @@
 {
   "name": "sports-schedule-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Open-source, read-only Model Context Protocol (MCP) server for multi-sport schedules, match phases, and standings with confirmed vs. provisional kickoff tracking.",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,8 @@
     "start:http": "node dist/index.js --transport http",
     "test": "node --test dist-tests/tests/*.test.js",
     "test:build": "tsc -p tsconfig.test.json",
-    "check": "tsc --noEmit -p tsconfig.test.json"
+    "check": "tsc --noEmit -p tsconfig.test.json",
+    "prepublishOnly": "npm run check && npm run build && npm run test:build && npm test"
   },
   "keywords": [
     "mcp",

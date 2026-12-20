@@ -1,3 +1,9 @@
+import {
+  expandTeamSearchTerms,
+  matchesTeamQuery,
+  normalizeSearchText,
+  resolveCanonicalTeamName,
+} from "./aliases.js";
 import { TtlCache } from "./cache.js";
 import type { AppConfig } from "./config.js";
 import type {
@@ -179,19 +185,66 @@ function deduplicateTeams(teams: Team[]): Team[] {
 }
 
 function pickBestTeamMatch(teams: Team[], query: string): Team {
-  const normalized = query.trim().toLowerCase();
-  const exactName = teams.find(
-    (team) => team.name.trim().toLowerCase() === normalized,
-  );
-  if (exactName) {
-    return exactName;
+  const terms = expandTeamSearchTerms(query);
+  if (terms.length === 0) {
+    return teams[0];
   }
 
-  const exactShort = teams.find(
-    (team) => team.shortName?.trim().toLowerCase() === normalized,
-  );
-  if (exactShort) {
-    return exactShort;
+  const canonical = resolveCanonicalTeamName(query);
+  const normalizedCanonical = canonical
+    ? normalizeSearchText(canonical)
+    : undefined;
+
+  const orderedTerms = normalizedCanonical
+    ? [
+        normalizedCanonical,
+        ...terms.filter((term) => term !== normalizedCanonical),
+      ]
+    : terms;
+
+  const exactNameOrShort = teams.find((team) => {
+    const name = normalizeSearchText(team.name);
+    const shortName = team.shortName
+      ? normalizeSearchText(team.shortName)
+      : undefined;
+    return terms.some(
+      (term) => name === term || (shortName !== undefined && shortName === term),
+    );
+  });
+  if (exactNameOrShort) {
+    return exactNameOrShort;
+  }
+
+  const exactTla = teams.find((team) => {
+    if (!team.tla) return false;
+    const tla = normalizeSearchText(team.tla);
+    return terms.some((term) => tla === term);
+  });
+  if (exactTla) {
+    return exactTla;
+  }
+
+  for (const term of orderedTerms) {
+    const partialMatch = teams.find((team) => {
+      const name = normalizeSearchText(team.name);
+      const shortName = team.shortName
+        ? normalizeSearchText(team.shortName)
+        : undefined;
+      return (
+        name.includes(term) ||
+        (shortName !== undefined && shortName.includes(term))
+      );
+    });
+    if (partialMatch) {
+      return partialMatch;
+    }
+  }
+
+  for (const term of orderedTerms) {
+    const tokenMatch = teams.find((team) => matchesTeamQuery(team, term));
+    if (tokenMatch) {
+      return tokenMatch;
+    }
   }
 
   return teams[0];
@@ -353,7 +406,8 @@ export class SportsScheduleService {
       };
     }
 
-    const cacheKey = `teams:${sport ?? "all"}:${trimmed.toLowerCase()}`;
+    const canonicalQuery = resolveCanonicalTeamName(trimmed) ?? trimmed;
+    const cacheKey = `teams:${sport ?? "all"}:${normalizeSearchText(canonicalQuery)}`;
 
     const { value } = await this.cache.getOrSet(
       cacheKey,
@@ -373,7 +427,9 @@ export class SportsScheduleService {
         }
 
         const settled = await Promise.allSettled(
-          eligible.map((provider) => provider.searchTeams(trimmed, sport)),
+          eligible.map((provider) =>
+            provider.searchTeams(canonicalQuery, sport),
+          ),
         );
 
         const teams: Team[] = [];

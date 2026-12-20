@@ -442,6 +442,73 @@ describe("FootballDataAdapter", () => {
     );
     assert.equal(notFoundRes.data, null);
   });
+
+  it("uses two-tier searchTeams (primary PD,CL,PL,SA,BL1 -> secondary FL1,DED,PPL,ELC,BSA) and caches competition teams", async () => {
+    const requestedCodes: string[] = [];
+
+    const adapter = new FootballDataAdapter({
+      apiKey: "secret-fd-token",
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const match = /\/competitions\/([^/]+)\/teams$/.exec(url);
+        const code = match ? match[1] : "";
+        requestedCodes.push(code);
+
+        if (code === "PD") {
+          return jsonResponse({
+            teams: [
+              {
+                id: 86,
+                name: "Real Madrid CF",
+                shortName: "Real Madrid",
+                tla: "RMA",
+                area: { name: "Spain" },
+              },
+            ],
+          });
+        }
+
+        if (code === "FL1") {
+          return jsonResponse({
+            teams: [
+              {
+                id: 524,
+                name: "Paris Saint-Germain FC",
+                shortName: "PSG",
+                tla: "PSG",
+                venue: "Parc des Princes",
+                area: { name: "France" },
+              },
+            ],
+          });
+        }
+
+        return jsonResponse({ teams: [] });
+      },
+    });
+
+    const firstSearch = await adapter.searchTeams("PSG", "football");
+    assert.deepEqual(requestedCodes.slice(0, 5), ["PD", "CL", "PL", "SA", "BL1"]);
+    assert.deepEqual(requestedCodes.slice(5), ["FL1", "DED", "PPL", "ELC", "BSA"]);
+    assert.equal(requestedCodes.length, 10);
+    assert.equal(firstSearch.data.length, 1);
+    assert.deepEqual(firstSearch.data[0], {
+      id: "football-data:524",
+      name: "Paris Saint-Germain FC",
+      shortName: "PSG",
+      tla: "PSG",
+      sport: "football",
+      country: "France",
+      venue: "Parc des Princes",
+      provider: "football-data",
+    });
+
+    // Second search should reuse cached competition teams without duplicate HTTP calls
+    const secondSearch = await adapter.searchTeams("PSG", "football");
+    assert.equal(requestedCodes.length, 10);
+    assert.equal(secondSearch.data.length, 1);
+    assert.equal(secondSearch.data[0].id, "football-data:524");
+  });
 });
 
 describe("TheSportsDBAdapter", () => {

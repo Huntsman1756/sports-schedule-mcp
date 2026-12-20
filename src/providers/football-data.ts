@@ -1,3 +1,4 @@
+import { matchesTeamQuery } from "../aliases.js";
 import type {
   Competition,
   CompetitionStandings,
@@ -20,8 +21,16 @@ import type {
 const DEFAULT_BASE_URL = "https://api.football-data.org/v4";
 const REQUEST_TIMEOUT_MS = 10_000;
 const USER_AGENT =
-  "sports-schedule-mcp/0.1.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
-const SEARCH_COMPETITION_CODES = ["PD", "CL", "PL"] as const;
+  "sports-schedule-mcp/0.4.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
+const PRIMARY_SEARCH_COMPETITION_CODES = ["PD", "CL", "PL", "SA", "BL1"] as const;
+const SECONDARY_SEARCH_COMPETITION_CODES = [
+  "FL1",
+  "DED",
+  "PPL",
+  "ELC",
+  "BSA",
+] as const;
+const COMPETITION_TEAMS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 interface FootballDataArea {
   id?: number;
@@ -291,13 +300,6 @@ function formatSeason(season?: FootballDataSeason): string | undefined {
   return startYear;
 }
 
-function normalizeForSearch(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
-
 function isProvisionalMidnightUtc(
   status: string | undefined,
   utcDate: string | undefined,
@@ -426,6 +428,10 @@ export class FootballDataAdapter implements SportsProviderAdapter {
   private readonly apiKey?: string;
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
+  private readonly competitionTeamsCache = new Map<
+    string,
+    { teams: FootballDataTeam[]; expiresAt: number }
+  >();
 
   constructor(options?: FootballDataAdapterOptions) {
     this.apiKey = options?.apiKey;
@@ -477,23 +483,72 @@ export class FootballDataAdapter implements SportsProviderAdapter {
     if (!trimmedQuery) {
       return { data: [], source };
     }
-    const normalizedQuery = normalizeForSearch(trimmedQuery);
-
-    const results = await Promise.allSettled(
-      SEARCH_COMPETITION_CODES.map((code) =>
-        this.requestJson<FootballDataTeamsResponse>(
-          `/competitions/${encodeURIComponent(code)}/teams`,
-        ),
-      ),
-    );
 
     const teamsById = new Map<number, Team>();
     const warnings: string[] = [];
+
+    const primary = await this.searchCompetitionBatch(
+      PRIMARY_SEARCH_COMPETITION_CODES,
+      trimmedQuery,
+      teamsById,
+      warnings,
+    );
+
+    if (primary.successCount === 0 && primary.firstError !== undefined) {
+      throw primary.firstError instanceof Error
+        ? primary.firstError
+        : new Error(String(primary.firstError));
+    }
+
+    if (teamsById.size === 0) {
+      await this.searchCompetitionBatch(
+        SECONDARY_SEARCH_COMPETITION_CODES,
+        trimmedQuery,
+        teamsById,
+        warnings,
+      );
+    }
+
+    return {
+      data: Array.from(teamsById.values()),
+      source,
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
+  }
+
+  private async getCompetitionTeams(code: string): Promise<FootballDataTeam[]> {
+    const now = Date.now();
+    const cached = this.competitionTeamsCache.get(code);
+    if (cached && cached.expiresAt > now) {
+      return cached.teams;
+    }
+
+    const { payload } = await this.requestJson<FootballDataTeamsResponse>(
+      `/competitions/${encodeURIComponent(code)}/teams`,
+    );
+    const teams = payload.teams ?? [];
+    this.competitionTeamsCache.set(code, {
+      teams,
+      expiresAt: now + COMPETITION_TEAMS_CACHE_TTL_MS,
+    });
+    return teams;
+  }
+
+  private async searchCompetitionBatch(
+    codes: readonly string[],
+    query: string,
+    teamsById: Map<number, Team>,
+    warnings: string[],
+  ): Promise<{ successCount: number; firstError: unknown }> {
+    const results = await Promise.allSettled(
+      codes.map((code) => this.getCompetitionTeams(code)),
+    );
+
     let successCount = 0;
     let firstError: unknown;
 
     results.forEach((result, index) => {
-      const code = SEARCH_COMPETITION_CODES[index];
+      const code = codes[index];
       if (result.status === "rejected") {
         if (firstError === undefined) firstError = result.reason;
         const msg =
@@ -507,16 +562,9 @@ export class FootballDataAdapter implements SportsProviderAdapter {
       }
 
       successCount += 1;
-      for (const rawTeam of result.value.payload.teams ?? []) {
+      for (const rawTeam of result.value) {
         if (teamsById.has(rawTeam.id)) continue;
-
-        const candidates = [rawTeam.name, rawTeam.shortName, rawTeam.tla].filter(
-          (value): value is string => Boolean(value),
-        );
-        const matches = candidates.some((candidate) =>
-          normalizeForSearch(candidate).includes(normalizedQuery),
-        );
-        if (!matches) continue;
+        if (!matchesTeamQuery(rawTeam, query)) continue;
 
         teamsById.set(rawTeam.id, {
           id: `${this.id}:${rawTeam.id}`,
@@ -531,17 +579,7 @@ export class FootballDataAdapter implements SportsProviderAdapter {
       }
     });
 
-    if (successCount === 0 && firstError !== undefined) {
-      throw firstError instanceof Error
-        ? firstError
-        : new Error(String(firstError));
-    }
-
-    return {
-      data: Array.from(teamsById.values()),
-      source,
-      ...(warnings.length > 0 ? { warnings } : {}),
-    };
+    return { successCount, firstError };
   }
 
   async getTeamSchedule(

@@ -1,5 +1,6 @@
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { buildGoogleCalendarUrl, generateIcsCalendar } from "../calendar.js";
 import { SportsScheduleService } from "../service.js";
 import {
   SUPPORTED_SPORTS,
@@ -17,7 +18,7 @@ import {
 
 export const SERVER_INFO = {
   name: "sports-schedule-mcp",
-  version: "0.3.0",
+  version: "0.4.0",
 } as const;
 
 export const READ_ONLY_ANNOTATIONS = {
@@ -318,6 +319,57 @@ function formatStandingsMarkdown(
       : standings.tables.map(formatStandingsTableMarkdown).join("\n\n");
 
   return [title, body, footer].filter(Boolean).join("\n\n");
+}
+
+interface GoogleCalendarLinkEntry {
+  eventId: string;
+  title: string;
+  scheduleStatus: ScheduleStatus;
+  url: string;
+}
+
+function formatCalendarExportMarkdown(
+  calendarName: string,
+  events: SportEvent[],
+  ics: string,
+  googleCalendarLinks: GoogleCalendarLinkEntry[],
+  sources: SourceAttribution[],
+  warnings: string[],
+): string {
+  const confirmedCount = events.filter(
+    (e) => e.scheduleStatus === "confirmed",
+  ).length;
+  const provisionalCount = events.filter(
+    (e) => e.scheduleStatus === "provisional",
+  ).length;
+
+  const summary =
+    events.length === 0
+      ? "No events found matching the criteria. Generated an empty iCalendar container."
+      : `Exported ${events.length} event(s) (${confirmedCount} confirmed, ${provisionalCount} provisional). Provisional fixtures are clearly marked.`;
+
+  const linksSection =
+    googleCalendarLinks.length === 0
+      ? "### Google Calendar Links\nNo direct Google Calendar links available (events lack scheduled dates or times)."
+      : `### Google Calendar Links\n${googleCalendarLinks
+          .map(
+            (link) =>
+              `- ${formatStatusLabel(link.scheduleStatus)} **${link.title}** — [Add to Google Calendar](${link.url})`,
+          )
+          .join("\n")}`;
+
+  const icsSection = `### iCalendar (.ics)\n\`\`\`ics\n${ics.trimEnd()}\n\`\`\``;
+  const footer = formatFooterMarkdown(sources, warnings);
+
+  return [
+    `## Calendar Export: ${calendarName}`,
+    summary,
+    linksSection,
+    icsSection,
+    footer,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function createErrorResult(message: string): CallToolResult {
@@ -741,6 +793,164 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
             standings: result.standings,
             sources: result.sources,
             warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "export_schedule_ics",
+    {
+      title: "Export Schedule to Calendar (.ics)",
+      description:
+        "Export a team or competition schedule as an RFC 5545 iCalendar (.ics) block and direct Google Calendar links, marking provisional fixtures clearly.",
+      inputSchema: {
+        team_id: z
+          .string()
+          .optional()
+          .describe(
+            "Namespaced team ID (e.g. 'football-data:86' or 'thesportsdb:133738').",
+          ),
+        team_name: z
+          .string()
+          .optional()
+          .describe("Team name to look up if team_id is not provided."),
+        competition_id: z
+          .string()
+          .optional()
+          .describe(
+            "Namespaced competition ID (e.g. 'football-data:PD' or 'thesportsdb:4335').",
+          ),
+        sport: z
+          .enum(SUPPORTED_SPORTS)
+          .default("football")
+          .describe("Sport (defaults to 'football')."),
+        round: z
+          .string()
+          .optional()
+          .describe(
+            "Optional matchday/round filter for competition schedules (e.g. '31').",
+          ),
+        from_date: z
+          .string()
+          .optional()
+          .describe("Filter events starting on or after YYYY-MM-DD."),
+        to_date: z
+          .string()
+          .optional()
+          .describe("Filter events on or before YYYY-MM-DD."),
+        confirmed_only: z
+          .boolean()
+          .default(false)
+          .describe(
+            "When true, export only matches with confirmed kickoff times.",
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .default(10)
+          .describe("Maximum number of events to export (1-50, default 10)."),
+        timezone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA timezone for local kickoff display (e.g. 'Europe/Madrid').",
+          ),
+        calendar_name: z
+          .string()
+          .optional()
+          .describe("Optional custom name for the exported iCalendar."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const teamId = normalizeOptionalText(args.team_id);
+        const teamName = normalizeOptionalText(args.team_name);
+        const competitionId = normalizeOptionalText(args.competition_id);
+
+        if (!teamId && !teamName && !competitionId) {
+          return createErrorResult(
+            "Error: At least one of 'team_id', 'team_name', or 'competition_id' must be provided.",
+          );
+        }
+
+        const fromDate = normalizeOptionalText(args.from_date);
+        const toDate = normalizeOptionalText(args.to_date);
+        const timezone = normalizeOptionalText(args.timezone);
+        const round = normalizeOptionalText(args.round);
+        const customCalendarName = normalizeOptionalText(args.calendar_name);
+
+        let events: SportEvent[];
+        let sources: SourceAttribution[];
+        let warnings: string[];
+        let defaultCalendarName: string;
+
+        if (teamId || teamName) {
+          const result = await service.getTeamSchedule({
+            teamId,
+            teamName,
+            sport: args.sport,
+            fromDate,
+            toDate,
+            confirmedOnly: args.confirmed_only,
+            limit: args.limit,
+            timezone,
+          });
+          events = result.events;
+          sources = result.sources;
+          warnings = result.warnings;
+          defaultCalendarName = `${result.team?.name ?? teamName ?? teamId} Schedule`;
+        } else {
+          const result = await service.getCompetitionSchedule({
+            competitionId: competitionId!,
+            sport: args.sport,
+            round,
+            fromDate,
+            toDate,
+            confirmedOnly: args.confirmed_only,
+            limit: args.limit,
+            timezone,
+          });
+          events = result.events;
+          sources = result.sources;
+          warnings = result.warnings;
+          const compName = events[0]?.competition.name ?? competitionId!;
+          defaultCalendarName = `${compName} Schedule`;
+        }
+
+        const calendarName = customCalendarName ?? defaultCalendarName;
+        const ics = generateIcsCalendar(events, calendarName);
+        const googleCalendarLinks: GoogleCalendarLinkEntry[] = events
+          .map((e) => ({
+            eventId: e.id,
+            title: `${e.homeTeam.name} vs ${e.awayTeam.name}`,
+            scheduleStatus: e.scheduleStatus,
+            url: buildGoogleCalendarUrl(e),
+          }))
+          .filter((entry): entry is GoogleCalendarLinkEntry => entry.url !== null);
+
+        const text = formatCalendarExportMarkdown(
+          calendarName,
+          events,
+          ics,
+          googleCalendarLinks,
+          sources,
+          warnings,
+        );
+
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            calendarName,
+            count: events.length,
+            ics,
+            googleCalendarLinks,
+            events,
+            sources,
+            warnings,
           },
         };
       }),

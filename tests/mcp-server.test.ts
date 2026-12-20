@@ -235,7 +235,7 @@ function getTextContent(result: { content: Array<{ type: string; text?: string }
 }
 
 describe("MCP server tools and annotations", () => {
-  it("lists all 6 read-only tools with expected annotations", async () => {
+  it("lists all 7 read-only tools with expected annotations", async () => {
     const service = createTestService();
     const server = createMcpServer(service);
     const client = new Client({ name: "test-client", version: "1.0.0" });
@@ -255,6 +255,7 @@ describe("MCP server tools and annotations", () => {
         "get_competition_schedule",
         "get_event_details",
         "get_competition_standings",
+        "export_schedule_ics",
       ];
 
       assert.deepEqual(
@@ -428,6 +429,61 @@ describe("MCP server tools and annotations", () => {
       await server.close();
     }
   });
+
+  it("exports schedule as ICS and Google Calendar links via export_schedule_ics and validates required inputs", async () => {
+    const service = createTestService();
+    const server = createMcpServer(service);
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    try {
+      const exportRes = await client.callTool({
+        name: "export_schedule_ics",
+        arguments: {
+          team_name: "Real Madrid",
+        },
+      });
+      assert.notEqual(exportRes.isError, true);
+
+      const exportText = getTextContent(
+        exportRes as { content: Array<{ type: string; text?: string }> },
+      );
+      assert.match(exportText, /```ics\nBEGIN:VCALENDAR/);
+      assert.match(exportText, /END:VCALENDAR\n```/);
+      assert.match(
+        exportText,
+        /\[Add to Google Calendar\]\(https:\/\/calendar\.google\.com\/calendar\/render\?/,
+      );
+      assert.match(exportText, /\[PROVISIONAL\]/);
+
+      const structured = (
+        exportRes as { structuredContent?: Record<string, unknown> }
+      ).structuredContent;
+      assert.ok(structured);
+      assert.equal(typeof structured.ics, "string");
+      assert.ok((structured.ics as string).includes("BEGIN:VCALENDAR"));
+      assert.ok((structured.ics as string).includes("DTSTART:20260426T190000Z"));
+      assert.ok(
+        (structured.ics as string).includes(
+          "SUMMARY:[PROVISIONAL] Real Madrid CF vs Atletico Madrid",
+        ),
+      );
+
+      const missingParamsRes = await client.callTool({
+        name: "export_schedule_ics",
+        arguments: {},
+      });
+      assert.equal(missingParamsRes.isError, true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
 });
 
 async function closeHttpServer(httpServer: http.Server): Promise<void> {
@@ -519,7 +575,7 @@ describe("Streamable HTTP transport", () => {
       };
       assert.equal(healthBody.status, "ok");
       assert.equal(healthBody.name, "sports-schedule-mcp");
-      assert.equal(healthBody.version, "0.3.0");
+      assert.equal(healthBody.version, "0.4.0");
       assert.equal(healthBody.authEnabled, false);
       assert.equal(healthBody.providers[0]?.id, "mock-sports");
 
@@ -538,7 +594,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.3.0");
+      assert.equal(serverInfo?.version, "0.4.0");
       assert.ok(discoverBody.result?.supportedVersions?.includes("2026-07-28"));
     } finally {
       await closeHttpServer(httpServer);
@@ -572,7 +628,7 @@ describe("Streamable HTTP transport", () => {
         authEnabled: boolean;
       };
       assert.equal(healthBody.status, "ok");
-      assert.equal(healthBody.version, "0.3.0");
+      assert.equal(healthBody.version, "0.4.0");
       assert.equal(healthBody.authEnabled, true);
 
       const unauthResponse = await fetch(`${baseUrl}/mcp`, {
@@ -617,7 +673,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.3.0");
+      assert.equal(serverInfo?.version, "0.4.0");
     } finally {
       await closeHttpServer(httpServer);
     }
