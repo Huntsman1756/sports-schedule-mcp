@@ -16,8 +16,11 @@ With terminal access only, run `npx -y sports-schedule-mcp tools` to inspect inp
 ## Answering questions
 
 - Use `search_teams` with `query` and `sport`. Resolve ambiguous matches before using the returned `team_id` in `get_team_schedule`.
-- Find competition IDs with `list_competitions`. Use `get_competition_schedule` for fixtures and `get_competition_standings` for rankings.
+- Find competition IDs with `list_competitions`. Use `get_competition_schedule` for fixtures, `get_competition_standings` for rankings, and `get_event_details` for kickoff confirmation, venue, score, and broadcast details on a specific `event_id`.
 - Show the requested time zone and distinguish confirmed and provisional kickoffs. Use `confirmed_only` for definite times and `export_schedule_ics` for calendar files.
+- Use `get_sports_briefing` to combine multiple teams or competitions into one day, weekend, or custom-range summary. Treat overlaps as estimates.
+- Use `get_motorsport_weekend` for Formula 1 race weekends; it merges keyless Jolpica-F1 and OpenF1 session calendars (practice, qualifying, sprint, race).
+- `openfootball` provides keyless season schedules and results for `PL`, `PD`, `BL1`, `SA`, and `FL1`; dates without verified kickoffs are always marked `provisional`.
 - Keep feed URLs and API keys out of prompts and logs. Only connect sports calendars intended for this agent.
 
 Reply in the user's language. Schedule recurring checks only when requested and supported by the client. The server is read-only.

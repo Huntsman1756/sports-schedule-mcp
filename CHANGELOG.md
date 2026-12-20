@@ -4,6 +4,16 @@ All notable changes to `sports-schedule-mcp` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-20
+
+### Added
+- **OpenFootball provider (`openfootball`)**: Added a keyless CC0 season calendar and results adapter covering five European football leagues (`PL`, `PD`, `BL1`, `SA`, `FL1`) via `openfootball/football.json`, marking unplayed fixtures without verified kickoffs as `provisional` and adding `openfootball` to the default provider priority (`football-data,openfootball,jolpica-f1,ics,thesportsdb`).
+- **`get_sports_briefing` read-only tool**: Added an 8th read-only MCP tool combining team and competition schedules over a `day`, `weekend`, or `custom` date range in a requested timezone, with estimated viewing overlap checks for confirmed and live events.
+- **`get_motorsport_weekend` read-only tool**: Added a 9th read-only MCP tool merging **Jolpica-F1** and **OpenF1** session calendars for Formula 1 race weekends (practice, qualifying, sprint, and race), including session cancellation flags and provider-discrepancy warnings.
+
+### Changed
+- Updated `README.md`, `SKILL.md`, `llms.txt`, `examples/automations.md`, and `.env.example` to document all 9 read-only tools, `openfootball`, and the `openf1` motorsport weekend complement.
+
 ## [0.5.1] - 2026-12-20
 
 - Update `README.md`, `SKILL.md`, `llms.txt`, and `examples/automations.md` to make `npx -y sports-schedule-mcp` the primary installation and execution method, moving source-build instructions into a secondary developer section.

@@ -235,7 +235,7 @@ function getTextContent(result: { content: Array<{ type: string; text?: string }
 }
 
 describe("MCP server tools and annotations", () => {
-  it("lists all 7 read-only tools with expected annotations", async () => {
+  it("lists the read-only sports tools with expected annotations", async () => {
     const service = createTestService();
     const server = createMcpServer(service);
     const client = new Client({ name: "test-client", version: "1.0.0" });
@@ -256,6 +256,8 @@ describe("MCP server tools and annotations", () => {
         "get_event_details",
         "get_competition_standings",
         "export_schedule_ics",
+        "get_sports_briefing",
+        "get_motorsport_weekend",
       ];
 
       assert.deepEqual(
@@ -598,7 +600,7 @@ describe("Streamable HTTP transport", () => {
       };
       assert.equal(healthBody.status, "ok");
       assert.equal(healthBody.name, "sports-schedule-mcp");
-      assert.equal(healthBody.version, "0.5.1");
+      assert.equal(healthBody.version, "0.6.0");
       assert.equal(healthBody.authEnabled, false);
       assert.equal(healthBody.providers[0]?.id, "mock-sports");
 
@@ -617,7 +619,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.5.1");
+      assert.equal(serverInfo?.version, "0.6.0");
       assert.ok(discoverBody.result?.supportedVersions?.includes("2026-07-28"));
     } finally {
       await closeHttpServer(httpServer);
@@ -651,7 +653,7 @@ describe("Streamable HTTP transport", () => {
         authEnabled: boolean;
       };
       assert.equal(healthBody.status, "ok");
-      assert.equal(healthBody.version, "0.5.1");
+      assert.equal(healthBody.version, "0.6.0");
       assert.equal(healthBody.authEnabled, true);
 
       const unauthResponse = await fetch(`${baseUrl}/mcp`, {
@@ -696,9 +698,43 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.5.1");
+      assert.equal(serverInfo?.version, "0.6.0");
     } finally {
       await closeHttpServer(httpServer);
     }
   });
+});
+
+it("briefs the upcoming weekend with local dates and viewer overlaps across different teams", async () => {
+  const provider = createMockProvider();
+  const original = provider.getCompetitionSchedule.bind(provider);
+  provider.getCompetitionSchedule = async (id, opts) => {
+    if (id === "broken") throw new Error("unavailable");
+    const result = await original("PD", opts);
+    const first = result.data[0];
+    result.data = [first, first,
+      { ...first, id:"second", startTimeUtc:"2026-04-26T20:45:00Z", homeTeam:{name:"Betis"}, awayTeam:{name:"Valencia"} },
+      { ...first, id:"nextDay", startTimeUtc:"2026-04-26T23:15:00Z" },
+      { ...first, id:"uncertain", scheduleStatus:"provisional" },
+    ];
+    return result;
+  };
+  const service = new SportsScheduleService([provider], loadConfig({},{}));
+  const server = createMcpServer(service);
+  const client = new Client({name:"test",version:"1"});
+  const [a,b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(a), server.connect(b)]);
+  try {
+    const result = await client.callTool({name:"get_sports_briefing", arguments:{
+      period:"weekend", date:"2026-04-24", timezone:"Europe/Madrid",
+      competition_ids:["mock-sports:PD","mock-sports:broken"],
+    }});
+    assert.notEqual(result.isError,true,JSON.stringify(result.content));
+    const report = result.structuredContent as Record<string, unknown>;
+    assert.equal(report.fromDate,"2026-04-25");
+    assert.equal(report.toDate,"2026-04-26");
+    assert.equal(report.count,3);
+    assert.equal(report.conflictCount,1);
+    assert.equal(report.partialFailure,true);
+  } finally { await Promise.all([client.close(),server.close()]); }
 });

@@ -65,7 +65,7 @@ const ProvidersConfigSchema = z.object({
   priority: z
     .array(z.string().min(1))
     .min(1)
-    .default(["football-data", "jolpica-f1", "ics", "thesportsdb"]),
+    .default(["football-data", "openfootball", "jolpica-f1", "ics", "thesportsdb"]),
   footballData: FootballDataConfigSchema.prefault({}),
   jolpicaF1: JolpicaF1ConfigSchema.prefault({}),
   ics: IcsConfigSchema.prefault({}),

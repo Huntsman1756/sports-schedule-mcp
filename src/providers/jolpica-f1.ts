@@ -20,7 +20,7 @@ const PROVIDER_ATTRIBUTION =
   "Formula 1 data provided by Jolpica-F1 API (https://api.jolpi.ca)";
 const REQUEST_TIMEOUT_MS = 10_000;
 const USER_AGENT =
-  "sports-schedule-mcp/0.3.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
+  "sports-schedule-mcp/0.6.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
 
 const F1_COMPETITION = {
   id: `${PROVIDER_ID}:F1`,

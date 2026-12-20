@@ -1,6 +1,8 @@
+import { briefingInputs, sportsBriefing, formatSportsBriefing } from "../briefing.js";
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildGoogleCalendarUrl, generateIcsCalendar } from "../calendar.js";
+import { registerMotorsport } from "../motorsport.js";
 import { SportsScheduleService } from "../service.js";
 import {
   SUPPORTED_SPORTS,
@@ -18,7 +20,7 @@ import {
 
 export const SERVER_INFO = {
   name: "sports-schedule-mcp",
-  version: "0.5.1",
+  version: "0.6.0",
 } as const;
 
 export const READ_ONLY_ANNOTATIONS = {
@@ -409,6 +411,7 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
   const server = new McpServer(SERVER_INFO, {
     capabilities: { tools: {} },
   });
+  registerMotorsport(server);
 
   server.registerTool(
     "list_competitions",
@@ -955,6 +958,16 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
         };
       }),
   );
+
+  server.registerTool("get_sports_briefing", {
+    title: "Sports briefing",
+    description: "Combine team and competition schedules for a day, weekend or date range. Estimate viewing conflicts for confirmed and live events.",
+    inputSchema: briefingInputs,
+    annotations: READ_ONLY_ANNOTATIONS,
+  }, args => runToolSafely(async () => {
+    const report = await sportsBriefing(service, args);
+    return { content: [{type: "text", text: formatSportsBriefing(report)}], structuredContent: report };
+  }));
 
   return server;
 }

@@ -3,6 +3,7 @@ import type { SportsProviderAdapter } from "../types.js";
 import { FootballDataAdapter } from "./football-data.js";
 import { IcsProviderAdapter } from "./ics.js";
 import { JolpicaF1Adapter } from "./jolpica-f1.js";
+import { OpenFootballAdapter } from "./openfootball.js";
 import { TheSportsDBAdapter } from "./thesportsdb.js";
 
 /**
@@ -30,6 +31,7 @@ export function createProviders(
         fetchFn,
       }),
     ],
+    ["openfootball", new OpenFootballAdapter({ fetchFn })],
     [
       "ics",
       new IcsProviderAdapter({
