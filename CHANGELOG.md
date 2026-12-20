@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to `sports-schedule-mcp` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.3.0] - 2026-12-20
+
+### Added
+- **Jolpica-F1 adapter** (`jolpica-f1`): open-source, no-API-key Formula 1 provider covering full-season confirmed/provisional race schedules, constructor search, and Drivers & Constructors Championship standings.
+- Expanded coverage to **14 sports** by adding `cycling`, `handball`, `american_football`, `ice_hockey`, `fighting`, `golf`, and `cricket`.
+- Added 10 live-verified competitions in `TheSportsDB`: Spanish Liga F (`LIGAF`), Spanish Liga ASOBAL (`ASOBAL`), EHF Champions League (`EHFCL`), UCI World Tour (`UCI`), NFL (`NFL`), NHL (`NHL`), UFC (`UFC`), Boxing (`BOXING`), PGA Tour (`PGA`), and Indian Premier League (`IPL`).
+- Added unit test suites for `JolpicaF1Adapter` and newly added sports (33 tests total).
+
+## [0.2.1] - 2026-12-20
+
+### Added
+- Added `tennis` (ATP World Tour, WTA Tour) and `motogp` (MotoGP) sports.
+- Added UEFA Europa League (`EL`), UEFA Conference League (`ECL`), and EuroLeague Basketball (`EUROLEAGUE`) curated competitions.
+- Added explicit legal notes on broadcast/TV listings and provider tier coverage in `README.md`.
+
+## [0.2.0] - 2026-12-20
+
+### Added
+- Migrated to official **MCP v2 SDK** (`@modelcontextprotocol/server@2.6.0` + `@modelcontextprotocol/node@2.1.3`) supporting **MCP `2026-07-28`** (`server/discover`, stateless core) with automatic backward compatibility for `2025-*` clients over `stdio` and `Streamable HTTP`.
+- Added `get_competition_standings` read-only tool across `football-data` and `thesportsdb`.
+- Added coarse match lifecycle phases (`matchPhase`), period scores (`HT`, `FT`, `ET`, `PEN`), and optional `lineups` support.
+- Added optional HTTP Bearer authentication (`SPORTS_MCP_AUTH_TOKEN` / `--auth-token`) using timing-safe comparison.
+
+## [0.1.0] - 2026-12-20
+
+### Added
+- Initial open-source release with 5 read-only MCP tools (`list_competitions`, `search_teams`, `get_team_schedule`, `get_competition_schedule`, `get_event_details`), confirmed vs. provisional kickoff status tracking, TTL caching, `TheSportsDB` and `Football-Data.org` (BYOK) adapters, `stdio` and stateless `Streamable HTTP` transports, and CI workflow.

@@ -1,5 +1,10 @@
 # sports-schedule-mcp
 
+[![CI](https://github.com/Huntsman1756/sports-schedule-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Huntsman1756/sports-schedule-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
+[![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-purple.svg)](https://modelcontextprotocol.io/docs/2026-07-28/getting-started/intro)
+
 Open-source, **read-only** Model Context Protocol (MCP) server (v0.3.0) for querying multi-sport schedules, match lifecycle milestones, and standings from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
 
 Built on `@modelcontextprotocol/server` v2, `sports-schedule-mcp` implements **MCP 2026-07-28** compliance with automatic backward compatibility for **`2025-*`** clients over both `stdio` (via `serveStdio`) and stateless `Streamable HTTP` (via `createMcpHandler`).
