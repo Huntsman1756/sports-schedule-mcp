@@ -28,6 +28,8 @@ const SPORT_TO_THESPORTSDB: Record<Sport, string> = {
   football: "Soccer",
   basketball: "Basketball",
   f1: "Motorsport",
+  motogp: "Motorsport",
+  tennis: "Tennis",
   baseball: "Baseball",
   rugby: "Rugby",
 };
@@ -37,6 +39,7 @@ const THESPORTSDB_TO_SPORT: Record<string, Sport> = {
   football: "football",
   basketball: "basketball",
   motorsport: "f1",
+  tennis: "tennis",
   baseball: "baseball",
   rugby: "rugby",
 };
@@ -61,6 +64,20 @@ const CURATED_COMPETITIONS: readonly CuratedCompetitionEntry[] = [
     rawId: "4480",
     code: "CL",
     name: "UEFA Champions League",
+    sport: "football",
+    country: "Europe",
+  },
+  {
+    rawId: "4481",
+    code: "EL",
+    name: "UEFA Europa League",
+    sport: "football",
+    country: "Europe",
+  },
+  {
+    rawId: "5071",
+    code: "ECL",
+    name: "UEFA Conference League",
     sport: "football",
     country: "Europe",
   },
@@ -107,11 +124,39 @@ const CURATED_COMPETITIONS: readonly CuratedCompetitionEntry[] = [
     country: "Spain",
   },
   {
+    rawId: "4546",
+    code: "EUROLEAGUE",
+    name: "EuroLeague Basketball",
+    sport: "basketball",
+    country: "Europe",
+  },
+  {
     rawId: "4370",
     code: "F1",
     name: "Formula 1",
     sport: "f1",
     country: "International",
+  },
+  {
+    rawId: "4407",
+    code: "MOTOGP",
+    name: "MotoGP",
+    sport: "motogp",
+    country: "World",
+  },
+  {
+    rawId: "4464",
+    code: "ATP",
+    name: "ATP World Tour",
+    sport: "tennis",
+    country: "World",
+  },
+  {
+    rawId: "4517",
+    code: "WTA",
+    name: "WTA Tour",
+    sport: "tennis",
+    country: "World",
   },
   {
     rawId: "4424",
@@ -405,10 +450,21 @@ function parseScoreValue(value: string | number | null | undefined): number | nu
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function mapTheSportsDbSport(rawSport: string | null | undefined): Sport | undefined {
+function mapTheSportsDbSport(
+  rawSport: string | null | undefined,
+  strLeague?: string | null | undefined,
+): Sport | undefined {
   const cleaned = cleanString(rawSport);
   if (!cleaned) return undefined;
-  return THESPORTSDB_TO_SPORT[cleaned.toLowerCase()];
+  const lower = cleaned.toLowerCase();
+  if (lower === "motorsport") {
+    const league = cleanString(strLeague);
+    if (league && /motogp/i.test(league)) {
+      return "motogp";
+    }
+    return "f1";
+  }
+  return THESPORTSDB_TO_SPORT[lower];
 }
 
 function stripProviderPrefix(value: string): string {
@@ -431,6 +487,8 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
     "football",
     "basketball",
     "f1",
+    "motogp",
+    "tennis",
     "baseball",
     "rugby",
   ] as const;
@@ -880,22 +938,23 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
 
     const leagueId = cleanString(rawEvent.idLeague);
     const curated = leagueId ? LEAGUE_ID_TO_CURATED[leagueId] : undefined;
+    const mappedSport = mapTheSportsDbSport(
+      rawEvent.strSport,
+      cleanString(rawEvent.strLeague) ?? curated?.name,
+    );
     const sport =
-      mapTheSportsDbSport(rawEvent.strSport) ??
-      curated?.sport ??
-      fallbackSport ??
-      "football";
+      curated?.sport ?? mappedSport ?? fallbackSport ?? "football";
 
     const competitionName =
       cleanString(rawEvent.strLeague) ?? curated?.name ?? "Unknown Competition";
 
     const homeTeamId = cleanString(rawEvent.idHomeTeam);
     const awayTeamId = cleanString(rawEvent.idAwayTeam);
+    const eventName = cleanString(rawEvent.strEvent);
     const homeTeamName =
-      cleanString(rawEvent.strHomeTeam) ??
-      cleanString(rawEvent.strEvent) ??
-      "TBD";
-    const awayTeamName = cleanString(rawEvent.strAwayTeam) ?? "";
+      cleanString(rawEvent.strHomeTeam) ?? eventName ?? "TBD";
+    const awayTeamName =
+      cleanString(rawEvent.strAwayTeam) ?? eventName ?? "TBD";
 
     const { scheduleStatus, scheduleStatusReason } =
       classifyTheSportsDbStatus(rawEvent);

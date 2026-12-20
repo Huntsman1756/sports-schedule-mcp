@@ -446,11 +446,59 @@ describe("FootballDataAdapter", () => {
 describe("TheSportsDBAdapter", () => {
   it("lists curated competitions filtered by sport", async () => {
     const adapter = new TheSportsDBAdapter();
-    const res = await adapter.listCompetitions("football");
+    const footballRes = await adapter.listCompetitions("football");
 
-    assert.ok(res.data.length > 0);
-    assert.ok(res.data.every((c) => c.sport === "football"));
-    assert.ok(res.data.some((c) => c.id === "thesportsdb:4335" && c.code === "PD"));
+    assert.ok(footballRes.data.length > 0);
+    assert.ok(footballRes.data.every((c) => c.sport === "football"));
+    assert.ok(
+      footballRes.data.some(
+        (c) => c.id === "thesportsdb:4335" && c.code === "PD",
+      ),
+    );
+    assert.ok(
+      footballRes.data.some(
+        (c) => c.id === "thesportsdb:4481" && c.code === "EL",
+      ),
+    );
+    assert.ok(
+      footballRes.data.some(
+        (c) => c.id === "thesportsdb:5071" && c.code === "ECL",
+      ),
+    );
+    assert.ok(
+      footballRes.data.some(
+        (c) => c.id === "thesportsdb:4332" && c.code === "SA",
+      ),
+    );
+
+    const basketballRes = await adapter.listCompetitions("basketball");
+    assert.ok(basketballRes.data.every((c) => c.sport === "basketball"));
+    assert.ok(
+      basketballRes.data.some(
+        (c) => c.id === "thesportsdb:4546" && c.code === "EUROLEAGUE",
+      ),
+    );
+
+    const motogpRes = await adapter.listCompetitions("motogp");
+    assert.ok(motogpRes.data.every((c) => c.sport === "motogp"));
+    assert.ok(
+      motogpRes.data.some(
+        (c) => c.id === "thesportsdb:4407" && c.code === "MOTOGP",
+      ),
+    );
+
+    const tennisRes = await adapter.listCompetitions("tennis");
+    assert.ok(tennisRes.data.every((c) => c.sport === "tennis"));
+    assert.ok(
+      tennisRes.data.some(
+        (c) => c.id === "thesportsdb:4464" && c.code === "ATP",
+      ),
+    );
+    assert.ok(
+      tennisRes.data.some(
+        (c) => c.id === "thesportsdb:4517" && c.code === "WTA",
+      ),
+    );
   });
 
   it("searches teams by sport and redacts non-default API key in sourceUrl", async () => {
@@ -673,5 +721,115 @@ describe("TheSportsDBAdapter", () => {
     assert.ok(result.data.source.sourceUrl);
     assert.ok(!result.data.source.sourceUrl.includes(customKey));
     assert.ok(result.data.source.sourceUrl.includes("/[REDACTED]/"));
+  });
+
+  it("resolves MOTOGP schedule (4407), maps sport motogp, broadcasts, and falls back to strEvent when teams are missing", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new TheSportsDBAdapter({
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        return jsonResponse({
+          events: [
+            {
+              idEvent: "3050001",
+              idLeague: "4407",
+              strLeague: "MotoGP",
+              strSport: "Motorsport",
+              strSeason: "2026",
+              intRound: "5",
+              strEvent: "Spanish Grand Prix",
+              idHomeTeam: null,
+              strHomeTeam: null,
+              idAwayTeam: null,
+              strAwayTeam: "",
+              dateEvent: "2026-04-26",
+              strTime: "12:00:00",
+              strTimestamp: "2026-04-26T12:00:00+00:00",
+              strStatus: "Not Started",
+              strVenue: "Circuito de Jerez",
+              strTVStation: "DAZN",
+            },
+          ],
+        });
+      },
+    });
+
+    const result = await adapter.getCompetitionSchedule("MOTOGP", {
+      sport: "motogp",
+    });
+
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].includes("/eventsnextleague.php?id=4407"));
+    assert.equal(result.data.length, 1);
+
+    const [event] = result.data;
+    assert.equal(event.id, "thesportsdb:3050001");
+    assert.equal(event.sport, "motogp");
+    assert.deepEqual(event.competition, {
+      id: "thesportsdb:4407",
+      code: "MOTOGP",
+      name: "MotoGP",
+    });
+    assert.equal(event.homeTeam.name, "Spanish Grand Prix");
+    assert.equal(event.awayTeam.name, "Spanish Grand Prix");
+    assert.deepEqual(event.broadcasts, [{ channel: "DAZN" }]);
+    assert.equal(event.scheduleStatus, "confirmed");
+  });
+
+  it("resolves EUROLEAGUE standings (4546) and maps standings rows", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new TheSportsDBAdapter({
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        return jsonResponse({
+          table: [
+            {
+              intRank: "1",
+              idTeam: "134900",
+              strTeam: "Real Madrid Baloncesto",
+              intPlayed: "34",
+              intWin: "27",
+              intDraw: "0",
+              intLoss: "7",
+              intGoalsFor: "2950",
+              intGoalsAgainst: "2680",
+              intGoalDifference: "270",
+              intPoints: "54",
+              strLeague: "EuroLeague Basketball",
+              strSeason: "2025-2026",
+            },
+          ],
+        });
+      },
+    });
+
+    const result = await adapter.getCompetitionStandings("EUROLEAGUE", {
+      sport: "basketball",
+    });
+
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].includes("/lookuptable.php?l=4546"));
+    assert.ok(result.data);
+    assert.deepEqual(result.data.competition, {
+      id: "thesportsdb:4546",
+      code: "EUROLEAGUE",
+      name: "EuroLeague Basketball",
+    });
+    assert.equal(result.data.season, "2025-2026");
+    assert.equal(result.data.tables.length, 1);
+    assert.deepEqual(result.data.tables[0].rows[0], {
+      position: 1,
+      team: { id: "thesportsdb:134900", name: "Real Madrid Baloncesto" },
+      played: 34,
+      won: 27,
+      drawn: 0,
+      lost: 7,
+      goalsFor: 2950,
+      goalsAgainst: 2680,
+      goalDifference: 270,
+      points: 54,
+    });
   });
 });

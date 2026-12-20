@@ -2,6 +2,8 @@ export const SUPPORTED_SPORTS = [
   "football",
   "basketball",
   "f1",
+  "motogp",
+  "tennis",
   "baseball",
   "rugby",
 ] as const;

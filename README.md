@@ -1,30 +1,41 @@
 # sports-schedule-mcp
 
-Open-source, **read-only** Model Context Protocol (MCP) server (v0.2.0) for querying multi-sport schedules, match lifecycle milestones, and standings from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
+Open-source, **read-only** Model Context Protocol (MCP) server (v0.2.1) for querying multi-sport schedules, match lifecycle milestones, and standings from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
 
 Built on `@modelcontextprotocol/server` v2, `sports-schedule-mcp` implements **MCP 2026-07-28** compliance with automatic backward compatibility for **`2025-*`** clients over both `stdio` (via `serveStdio`) and stateless `Streamable HTTP` (via `createMcpHandler`).
 
 In competitions like LaLiga, full matchdays are published months in advance, while exact kickoff dates and times are often confirmed only 2–3 weeks before matchday. `sports-schedule-mcp` surfaces that status explicitly (`confirmed`, `provisional`, `postponed`, `cancelled`, `finished`, `live`, `tbd`) alongside localized kickoff times, match lifecycle milestones, period scores, venue information, and available broadcasts so AI agents never present a provisional fixture date as a confirmed kickoff time.
 
-Starting with **Football** (LaLiga, UEFA Champions League, Premier League, Copa del Rey, Serie A, Bundesliga), the architecture is natively extensible across multiple sports including **Basketball**, **Formula 1**, **Baseball**, and **Rugby**.
+Starting with **Football** (LaLiga, UEFA Champions League, UEFA Europa League, UEFA Conference League, Premier League, Copa del Rey, Serie A, Bundesliga), the architecture is natively extensible across multiple sports including **Basketball**, **Formula 1**, **MotoGP**, **Tennis**, **Baseball**, and **Rugby**.
 
 ---
 
 > **Independence & Project Notice**
 >
-> `sports-schedule-mcp` is an independent, **read-only** open-source community project (MIT License). It is **not affiliated with, sponsored by, or endorsed by** LaLiga, UEFA, FIFA, RFEF, Premier League, NBA, ACB, Formula 1, MLB, clubs, or television broadcasters.
+> `sports-schedule-mcp` is an independent, **read-only** open-source community project (MIT License). It is **not affiliated with, sponsored by, or endorsed by** LaLiga, UEFA, FIFA, RFEF, Premier League, EuroLeague, NBA, ACB, Formula 1, MotoGP, ATP, WTA, MLB, clubs, or television broadcasters.
 > All data is retrieved from public APIs or official endpoints using user-supplied credentials (**BYOK — Bring Your Own Key**), without web scraping or redistribution of copyrighted media assets.
 
 ---
 
 ## Supported Providers & Sports
 
-The server ships ready to run for **Football** out of the box and supports multi-sport queries (`football`, `basketball`, `f1`, `baseball`, `rugby`).
+The server ships ready to run for **Football** out of the box and supports multi-sport queries (`football`, `basketball`, `f1`, `motogp`, `tennis`, `baseball`, `rugby`).
 
 | Provider | ID | Configuration | Supported Sports | Coverage & Highlights |
 | :--- | :--- | :--- | :--- | :--- |
-| **TheSportsDB** | `thesportsdb` | Works out of the box (defaults to public test key `"123"`; configurable via `THESPORTSDB_API_KEY`) | `football`, `basketball`, `f1`, `baseball`, `rugby` | Curated competitions include LaLiga (`4335`), UEFA Champions League (`4480`), Copa del Rey (`4483`), Premier League (`4328`), Serie A (`4332`), Bundesliga (`4331`), NBA (`4387`), Liga ACB (`4408`), Formula 1 (`4370`), MLB (`4424`), and Six Nations (`4714`). |
-| **Football-Data.org** | `football-data` | Optional — **BYOK** (`FOOTBALL_DATA_API_KEY`) | `football` | Free tier covers LaLiga (`PD`), UEFA Champions League (`CL`), Premier League (`PL`), Serie A (`SA`), Bundesliga (`BL1`), and more. Accurately distinguishes `TIMED` (confirmed kickoff) from `SCHEDULED` (provisional date). |
+| **TheSportsDB** | `thesportsdb` | Works out of the box (defaults to public test key `"123"`; configurable via `THESPORTSDB_API_KEY`) | `football`, `basketball`, `f1`, `motogp`, `tennis`, `baseball`, `rugby` | Curated coverage across Football, Basketball, Motorsport (F1 & MotoGP), Tennis (ATP & WTA), Baseball, and Rugby (see table below). |
+| **Football-Data.org** | `football-data` | Optional — **BYOK** (`FOOTBALL_DATA_API_KEY`) | `football` | Free tier covers LaLiga (`PD`), UEFA Champions League (`CL`), Premier League (`PL`), Serie A (`SA`), Bundesliga (`BL1`), and more (EL/ECL require a paid tier). Accurately distinguishes `TIMED` (confirmed kickoff) from `SCHEDULED` (provisional date). |
+
+### Curated Competitions (`TheSportsDB`)
+
+| Sport | Competitions (`Code` / `TheSportsDB ID`) |
+| :--- | :--- |
+| **Football** (`football`) | LaLiga (`PD`/`4335`), UEFA Champions League (`CL`/`4480`), UEFA Europa League (`EL`/`4481`), UEFA Conference League (`ECL`/`5071`), Copa del Rey (`CDR`/`4483`), Premier League (`PL`/`4328`), Serie A (`SA`/`4332`), Bundesliga (`BL1`/`4331`) |
+| **Basketball** (`basketball`) | EuroLeague (`EUROLEAGUE`/`4546`), NBA (`NBA`/`4387`), Liga ACB (`ACB`/`4408`) |
+| **Motorsport** (`f1`, `motogp`) | Formula 1 (`F1`/`4370`), MotoGP (`MOTOGP`/`4407`) |
+| **Tennis** (`tennis`) | ATP World Tour (`ATP`/`4464`), WTA Tour (`WTA`/`4517`) |
+| **Baseball** (`baseball`) | MLB (`MLB`/`4424`) |
+| **Rugby** (`rugby`) | Six Nations (`6N`/`4714`) |
 
 Default provider priority: `football-data,thesportsdb`. When `FOOTBALL_DATA_API_KEY` is not set, `football-data` is gracefully skipped and queries automatically fall back to `thesportsdb`.
 
@@ -83,7 +94,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
@@ -270,7 +281,7 @@ All 6 tools expose official MCP safety annotations for read-only external querie
 
 | Tool | Description | Parameters | Annotations |
 | :--- | :--- | :--- | :--- |
-| `list_competitions` | List available sports competitions and leagues from configured providers. | `sport` (`"football" \| "basketball" \| "f1" \| "baseball" \| "rugby"`, optional, default `"football"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+| `list_competitions` | List available sports competitions and leagues from configured providers. | `sport` (`"football" \| "basketball" \| "f1" \| "motogp" \| "tennis" \| "baseball" \| "rugby"`, optional, default `"football"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `search_teams` | Search teams by name to resolve namespaced `team_id` values for schedule queries. | `query` (`string`, required, min 2 characters); `sport` (optional, default `"football"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_team_schedule` | Get upcoming or recent matches for a team, explicitly distinguishing `[CONFIRMED]` from `[PROVISIONAL]` kickoff times. | `team_id` (`string`, optional, e.g. `"football-data:86"` or `"thesportsdb:133738"`); `team_name` (`string`, optional — either `team_id` or `team_name` is required); `sport` (optional, default `"football"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`50`, optional, default `15`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_competition_schedule` | Get fixtures for a competition or league, highlighting `[CONFIRMED]` vs. `[PROVISIONAL]` kickoff times. | `competition_id` (`string`, required, e.g. `"football-data:PD"` or `"thesportsdb:4335"`); `sport` (optional, default `"football"`); `round` (`string`, optional, e.g. `"31"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`100`, optional, default `20`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
@@ -314,7 +325,7 @@ export interface SportsProviderAdapter {
 
 Recommended steps:
 
-1. **Extend supported sports**: Add new sport keys to `SUPPORTED_SPORTS` in `src/types.ts` (beyond `football`, `basketball`, `f1`, `baseball`, `rugby`) and map their competitions in the relevant adapter(s).
+1. **Extend supported sports**: Add new sport keys to `SUPPORTED_SPORTS` in `src/types.ts` (beyond `football`, `basketball`, `f1`, `motogp`, `tennis`, `baseball`, `rugby`) and map their competitions in the relevant adapter(s).
 2. **Add a provider adapter**:
    - Create `src/providers/<provider>.ts` implementing `SportsProviderAdapter` with namespaced IDs (`"<provider-id>:<raw-id>"`).
    - Map upstream kickoff statuses explicitly to `ScheduleStatus` (`confirmed`, `provisional`, `postponed`, `cancelled`, `finished`, `live`, `tbd`) and populate `scheduleStatusReason`.
@@ -326,6 +337,8 @@ Recommended steps:
 
 - **TheSportsDB**: Data from this adapter is sourced from the [TheSportsDB](https://www.thesportsdb.com) API (`"Sports data provided by TheSportsDB (https://www.thesportsdb.com)"`), with attribution included in every MCP response. The public test key `"123"` is intended for testing and development; consult TheSportsDB's terms and tiers for production or commercial usage.
 - **Football-Data.org (BYOK Policy)**: `sports-schedule-mcp` does not bundle or distribute [Football-Data.org](https://www.football-data.org) API keys. Users and operators must supply their own key via `FOOTBALL_DATA_API_KEY` (**Bring Your Own Key**) and comply with Football-Data.org's rate limits and terms of service (`"Football data provided by the Football-Data.org API (https://www.football-data.org)"`).
+- **Competition Tier Coverage**: On free setups without a paid Football-Data.org plan, UEFA Europa League (`EL`/`4481`) and UEFA Conference League (`ECL`/`5071`) are covered via TheSportsDB (whereas Football-Data.org's free tier covers competitions such as Serie A, LaLiga, UEFA Champions League, Premier League, and Bundesliga, with EL/ECL requiring a paid Football-Data.org tier).
+- **Broadcast / TV Information**: Broadcast channel entries (`broadcasts`) are only returned when explicitly provided by upstream public APIs (such as `strTVStation` in TheSportsDB). `sports-schedule-mcp` never scrapes television listings, never embeds or links to unauthorized streams, and respects regional broadcast rights.
 - **No scraping**: This server never performs web scraping or circumvents access controls; it exclusively consumes documented JSON APIs.
 - **No copyrighted logos or media assets**: Responses contain structured text metadata only (team names, dates, kickoff times, venues, scores, and broadcast names). No club crests, league badges, or copyrighted images are downloaded, cached, or redistributed.
 

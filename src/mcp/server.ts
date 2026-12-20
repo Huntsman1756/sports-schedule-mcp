@@ -17,7 +17,7 @@ import {
 
 export const SERVER_INFO = {
   name: "sports-schedule-mcp",
-  version: "0.2.0",
+  version: "0.2.1",
 } as const;
 
 export const READ_ONLY_ANNOTATIONS = {
