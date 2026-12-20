@@ -1,0 +1,736 @@
+import { TtlCache } from "./cache.js";
+import type { AppConfig } from "./config.js";
+import type {
+  Competition,
+  CompetitionScheduleQuery,
+  SourceAttribution,
+  Sport,
+  SportEvent,
+  SportsProviderAdapter,
+  Team,
+  TeamScheduleQuery,
+} from "./types.js";
+
+const DEFAULT_TEAM_LIMIT = 15;
+const MAX_TEAM_LIMIT = 50;
+const DEFAULT_COMPETITION_LIMIT = 20;
+const MAX_COMPETITION_LIMIT = 100;
+
+/**
+ * Formats a UTC ISO-8601 timestamp into a readable local date/time string
+ * for the requested IANA timezone, falling back to UTC if invalid.
+ */
+export function formatLocalTime(
+  utcIso: string | null,
+  timezone: string,
+): string | null {
+  if (!utcIso) {
+    return null;
+  }
+
+  const date = new Date(utcIso);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  const baseOptions: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  };
+
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      ...baseOptions,
+      timeZone: timezone,
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      ...baseOptions,
+      timeZone: "UTC",
+    });
+  }
+
+  const parts = formatter.formatToParts(date);
+  const lookup = new Map<string, string>();
+  for (const part of parts) {
+    if (part.type !== "literal") {
+      lookup.set(part.type, part.value);
+    }
+  }
+
+  const year = lookup.get("year");
+  const month = lookup.get("month");
+  const day = lookup.get("day");
+  const hour = lookup.get("hour");
+  const minute = lookup.get("minute");
+  const tzName = lookup.get("timeZoneName");
+
+  if (!year || !month || !day || !hour || !minute) {
+    return formatter.format(date);
+  }
+
+  return tzName
+    ? `${year}-${month}-${day} ${hour}:${minute} ${tzName}`
+    : `${year}-${month}-${day} ${hour}:${minute}`;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function parsePrefixedId(id: string): { providerId: string; rawId: string } | null {
+  const idx = id.indexOf(":");
+  if (idx <= 0 || idx === id.length - 1) {
+    return null;
+  }
+  return {
+    providerId: id.slice(0, idx),
+    rawId: id.slice(idx + 1),
+  };
+}
+
+function clampLimit(
+  value: number | undefined,
+  defaultLimit: number,
+  maxLimit: number,
+): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return defaultLimit;
+  }
+  return Math.min(maxLimit, Math.max(1, Math.floor(value)));
+}
+
+function deduplicateSources(sources: SourceAttribution[]): SourceAttribution[] {
+  const seen = new Set<string>();
+  const result: SourceAttribution[] = [];
+  for (const source of sources) {
+    const key = `${source.provider}|${source.sourceUrl ?? ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(source);
+    }
+  }
+  return result;
+}
+
+function deduplicateCompetitions(competitions: Competition[]): Competition[] {
+  const seenIds = new Set<string>();
+  const seenCodes = new Set<string>();
+  const seenNames = new Set<string>();
+  const result: Competition[] = [];
+
+  for (const comp of competitions) {
+    if (seenIds.has(comp.id)) {
+      continue;
+    }
+
+    const codeKey = comp.code
+      ? `${comp.sport}:${comp.code.trim().toLowerCase()}`
+      : null;
+    if (codeKey && seenCodes.has(codeKey)) {
+      continue;
+    }
+
+    const nameKey = `${comp.sport}:${comp.name.trim().toLowerCase()}:${(comp.country ?? "").trim().toLowerCase()}`;
+    if (seenNames.has(nameKey)) {
+      continue;
+    }
+
+    seenIds.add(comp.id);
+    if (codeKey) {
+      seenCodes.add(codeKey);
+    }
+    seenNames.add(nameKey);
+    result.push(comp);
+  }
+
+  return result;
+}
+
+function deduplicateTeams(teams: Team[]): Team[] {
+  const seenIds = new Set<string>();
+  const seenNameCountry = new Set<string>();
+  const result: Team[] = [];
+
+  for (const team of teams) {
+    if (seenIds.has(team.id)) {
+      continue;
+    }
+
+    const nameCountryKey = `${team.sport}:${team.name.trim().toLowerCase()}:${(team.country ?? "").trim().toLowerCase()}`;
+    if (seenNameCountry.has(nameCountryKey)) {
+      continue;
+    }
+
+    seenIds.add(team.id);
+    seenNameCountry.add(nameCountryKey);
+    result.push(team);
+  }
+
+  return result;
+}
+
+function pickBestTeamMatch(teams: Team[], query: string): Team {
+  const normalized = query.trim().toLowerCase();
+  const exactName = teams.find(
+    (team) => team.name.trim().toLowerCase() === normalized,
+  );
+  if (exactName) {
+    return exactName;
+  }
+
+  const exactShort = teams.find(
+    (team) => team.shortName?.trim().toLowerCase() === normalized,
+  );
+  if (exactShort) {
+    return exactShort;
+  }
+
+  return teams[0];
+}
+
+function processEvents(
+  events: SportEvent[],
+  options: {
+    fromDate?: string;
+    toDate?: string;
+    confirmedOnly?: boolean;
+    timezone: string;
+    limit: number;
+  },
+): SportEvent[] {
+  const filtered = events.filter((event) => {
+    if (options.confirmedOnly && event.scheduleStatus !== "confirmed") {
+      return false;
+    }
+
+    const eventDate =
+      event.date ?? (event.startTimeUtc ? event.startTimeUtc.slice(0, 10) : null);
+
+    if (options.fromDate && (!eventDate || eventDate < options.fromDate)) {
+      return false;
+    }
+
+    if (options.toDate && (!eventDate || eventDate > options.toDate)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    const aKey = a.startTimeUtc ?? a.date ?? "";
+    const bKey = b.startTimeUtc ?? b.date ?? "";
+    if (aKey < bKey) return -1;
+    if (aKey > bKey) return 1;
+    return 0;
+  });
+
+  return sorted.slice(0, options.limit).map((event) => ({
+    ...event,
+    timezone: options.timezone,
+    localTime: formatLocalTime(event.startTimeUtc, options.timezone),
+  }));
+}
+
+/**
+ * Orchestrates provider selection, TTL caching, timezone enrichment, and schedule filtering.
+ */
+export class SportsScheduleService {
+  private readonly providers: SportsProviderAdapter[];
+  private readonly config: AppConfig;
+  private readonly cache: TtlCache;
+
+  constructor(
+    providers: SportsProviderAdapter[],
+    config: AppConfig,
+    cache?: TtlCache,
+  ) {
+    this.providers = providers;
+    this.config = config;
+    this.cache = cache ?? new TtlCache(config.cache.maxEntries);
+  }
+
+  getConfiguredProviders(): Array<{
+    id: string;
+    displayName: string;
+    supportedSports: readonly Sport[];
+    attribution: string;
+  }> {
+    return this.getActiveProviders().map((provider) => ({
+      id: provider.id,
+      displayName: provider.displayName,
+      supportedSports: provider.supportedSports,
+      attribution: provider.attribution,
+    }));
+  }
+
+  async listCompetitions(sport?: Sport): Promise<{
+    competitions: Competition[];
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const targetSport: Sport = sport ?? "football";
+    const cacheKey = `competitions:${targetSport}`;
+
+    const { value } = await this.cache.getOrSet(
+      cacheKey,
+      this.config.cache.metadataTtlSeconds,
+      async () => {
+        const eligible = this.getActiveProviders(targetSport);
+        if (eligible.length === 0) {
+          return {
+            competitions: [],
+            sources: [],
+            warnings: [`No configured provider supports sport "${targetSport}".`],
+          };
+        }
+
+        const settled = await Promise.allSettled(
+          eligible.map((provider) => provider.listCompetitions(targetSport)),
+        );
+
+        const competitions: Competition[] = [];
+        const sources: SourceAttribution[] = [];
+        const warnings: string[] = [];
+        let successCount = 0;
+
+        settled.forEach((outcome, idx) => {
+          const provider = eligible[idx];
+          if (outcome.status === "fulfilled") {
+            successCount += 1;
+            competitions.push(...outcome.value.data);
+            sources.push(outcome.value.source);
+            if (outcome.value.warnings) {
+              warnings.push(...outcome.value.warnings);
+            }
+          } else {
+            warnings.push(
+              `Provider "${provider.id}" failed to list competitions: ${getErrorMessage(outcome.reason)}`,
+            );
+          }
+        });
+
+        if (successCount === 0) {
+          throw new Error(
+            `All providers failed for listCompetitions(${targetSport}): ${warnings.join("; ")}`,
+          );
+        }
+
+        return {
+          competitions: deduplicateCompetitions(competitions),
+          sources: deduplicateSources(sources),
+          warnings,
+        };
+      },
+    );
+
+    return value;
+  }
+
+  async searchTeams(
+    query: string,
+    sport?: Sport,
+  ): Promise<{
+    teams: Team[];
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return {
+        teams: [],
+        sources: [],
+        warnings: ["Search query is empty."],
+      };
+    }
+
+    const cacheKey = `teams:${sport ?? "all"}:${trimmed.toLowerCase()}`;
+
+    const { value } = await this.cache.getOrSet(
+      cacheKey,
+      this.config.cache.metadataTtlSeconds,
+      async () => {
+        const eligible = this.getActiveProviders(sport);
+        if (eligible.length === 0) {
+          return {
+            teams: [],
+            sources: [],
+            warnings: [
+              sport
+                ? `No configured provider supports sport "${sport}".`
+                : "No configured providers available.",
+            ],
+          };
+        }
+
+        const settled = await Promise.allSettled(
+          eligible.map((provider) => provider.searchTeams(trimmed, sport)),
+        );
+
+        const teams: Team[] = [];
+        const sources: SourceAttribution[] = [];
+        const warnings: string[] = [];
+        let successCount = 0;
+
+        settled.forEach((outcome, idx) => {
+          const provider = eligible[idx];
+          if (outcome.status === "fulfilled") {
+            successCount += 1;
+            teams.push(...outcome.value.data);
+            sources.push(outcome.value.source);
+            if (outcome.value.warnings) {
+              warnings.push(...outcome.value.warnings);
+            }
+          } else {
+            warnings.push(
+              `Provider "${provider.id}" failed to search teams: ${getErrorMessage(outcome.reason)}`,
+            );
+          }
+        });
+
+        if (successCount === 0) {
+          throw new Error(
+            `All providers failed for searchTeams("${trimmed}"): ${warnings.join("; ")}`,
+          );
+        }
+
+        return {
+          teams: deduplicateTeams(teams),
+          sources: deduplicateSources(sources),
+          warnings,
+        };
+      },
+    );
+
+    return value;
+  }
+
+  async getTeamSchedule(query: TeamScheduleQuery): Promise<{
+    team?: Team;
+    events: SportEvent[];
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const rawTeamId = query.teamId?.trim();
+    const rawTeamName = query.teamName?.trim();
+
+    if (!rawTeamId && !rawTeamName) {
+      throw new Error("Either teamId or teamName must be provided.");
+    }
+
+    const timezone = this.resolveTimezone(query.timezone);
+    const limit = clampLimit(query.limit, DEFAULT_TEAM_LIMIT, MAX_TEAM_LIMIT);
+    const cacheKey = `team-schedule:${JSON.stringify({
+      teamId: rawTeamId ?? null,
+      teamName: rawTeamName?.toLowerCase() ?? null,
+      sport: query.sport ?? null,
+      fromDate: query.fromDate ?? null,
+      toDate: query.toDate ?? null,
+      confirmedOnly: Boolean(query.confirmedOnly),
+      limit,
+      timezone,
+    })}`;
+
+    const { value } = await this.cache.getOrSet(
+      cacheKey,
+      this.config.cache.scheduleTtlSeconds,
+      async () => {
+        let resolvedTeam: Team | undefined;
+        let targetId = rawTeamId;
+        const preSources: SourceAttribution[] = [];
+        const preWarnings: string[] = [];
+
+        if (!targetId && rawTeamName) {
+          const searchResult = await this.searchTeams(rawTeamName, query.sport);
+          preSources.push(...searchResult.sources);
+          preWarnings.push(...searchResult.warnings);
+
+          if (searchResult.teams.length === 0) {
+            return {
+              events: [],
+              sources: deduplicateSources(preSources),
+              warnings: [
+                ...preWarnings,
+                `No team found matching "${rawTeamName}".`,
+              ],
+            };
+          }
+
+          resolvedTeam = pickBestTeamMatch(searchResult.teams, rawTeamName);
+          targetId = resolvedTeam.id;
+        }
+
+        const providerOptions = {
+          sport: query.sport ?? resolvedTeam?.sport,
+          fromDate: query.fromDate,
+          toDate: query.toDate,
+          limit: query.confirmedOnly ? undefined : limit,
+        };
+
+        const fetchResult = await this.executeTargetedOrFallback(
+          targetId!,
+          providerOptions.sport,
+          (provider, id) => provider.getTeamSchedule(id, providerOptions),
+          (events) => events.length > 0,
+        );
+
+        const combinedSources = deduplicateSources([
+          ...preSources,
+          ...fetchResult.sources,
+        ]);
+        const combinedWarnings = [...preWarnings, ...fetchResult.warnings];
+        const processed = processEvents(fetchResult.data ?? [], {
+          fromDate: query.fromDate,
+          toDate: query.toDate,
+          confirmedOnly: query.confirmedOnly,
+          timezone,
+          limit,
+        });
+
+        return {
+          ...(resolvedTeam ? { team: resolvedTeam } : {}),
+          events: processed,
+          sources: combinedSources,
+          warnings: combinedWarnings,
+        };
+      },
+    );
+
+    return value;
+  }
+
+  async getCompetitionSchedule(query: CompetitionScheduleQuery): Promise<{
+    events: SportEvent[];
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const competitionId = query.competitionId.trim();
+    if (!competitionId) {
+      throw new Error("competitionId must be provided.");
+    }
+
+    const timezone = this.resolveTimezone(query.timezone);
+    const limit = clampLimit(
+      query.limit,
+      DEFAULT_COMPETITION_LIMIT,
+      MAX_COMPETITION_LIMIT,
+    );
+
+    const cacheKey = `competition-schedule:${JSON.stringify({
+      competitionId,
+      sport: query.sport ?? null,
+      round: query.round ?? null,
+      fromDate: query.fromDate ?? null,
+      toDate: query.toDate ?? null,
+      confirmedOnly: Boolean(query.confirmedOnly),
+      limit,
+      timezone,
+    })}`;
+
+    const { value } = await this.cache.getOrSet(
+      cacheKey,
+      this.config.cache.scheduleTtlSeconds,
+      async () => {
+        const providerOptions = {
+          sport: query.sport,
+          round: query.round,
+          fromDate: query.fromDate,
+          toDate: query.toDate,
+          limit: query.confirmedOnly ? undefined : limit,
+        };
+
+        const fetchResult = await this.executeTargetedOrFallback(
+          competitionId,
+          query.sport,
+          (provider, id) => provider.getCompetitionSchedule(id, providerOptions),
+          (events) => events.length > 0,
+        );
+
+        const processed = processEvents(fetchResult.data ?? [], {
+          fromDate: query.fromDate,
+          toDate: query.toDate,
+          confirmedOnly: query.confirmedOnly,
+          timezone,
+          limit,
+        });
+
+        return {
+          events: processed,
+          sources: deduplicateSources(fetchResult.sources),
+          warnings: fetchResult.warnings,
+        };
+      },
+    );
+
+    return value;
+  }
+
+  async getEventDetails(
+    eventId: string,
+    timezone?: string,
+  ): Promise<{
+    event: SportEvent | null;
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const trimmedId = eventId.trim();
+    if (!trimmedId) {
+      throw new Error("eventId must be provided.");
+    }
+
+    const effectiveTimezone = this.resolveTimezone(timezone);
+    const cacheKey = `event:${trimmedId}:${effectiveTimezone}`;
+
+    const { value } = await this.cache.getOrSet(
+      cacheKey,
+      this.config.cache.scheduleTtlSeconds,
+      async () => {
+        const fetchResult = await this.executeTargetedOrFallback(
+          trimmedId,
+          undefined,
+          (provider, id) => provider.getEventDetails(id),
+          (event) => event !== null,
+        );
+
+        const event = fetchResult.data
+          ? {
+              ...fetchResult.data,
+              timezone: effectiveTimezone,
+              localTime: formatLocalTime(
+                fetchResult.data.startTimeUtc,
+                effectiveTimezone,
+              ),
+            }
+          : null;
+
+        return {
+          event,
+          sources: deduplicateSources(fetchResult.sources),
+          warnings: fetchResult.warnings,
+        };
+      },
+    );
+
+    return value;
+  }
+
+  private resolveTimezone(timezone?: string): string {
+    const trimmed = timezone?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : this.config.defaultTimezone;
+  }
+
+  private getActiveProviders(sport?: Sport): SportsProviderAdapter[] {
+    return this.providers.filter((provider) => {
+      if (!provider.isConfigured()) {
+        return false;
+      }
+      if (sport && !provider.supportedSports.includes(sport)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private async executeTargetedOrFallback<T>(
+    id: string,
+    sport: Sport | undefined,
+    invoke: (
+      provider: SportsProviderAdapter,
+      rawOrUnprefixedId: string,
+    ) => Promise<{ data: T; source: SourceAttribution; warnings?: string[] }>,
+    hasMatch: (data: T) => boolean,
+  ): Promise<{
+    data: T | undefined;
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const parsed = parsePrefixedId(id);
+
+    if (parsed) {
+      const targetProvider = this.providers.find(
+        (provider) => provider.id === parsed.providerId,
+      );
+
+      if (!targetProvider) {
+        return {
+          data: undefined,
+          sources: [],
+          warnings: [`No provider registered with id "${parsed.providerId}".`],
+        };
+      }
+
+      if (!targetProvider.isConfigured()) {
+        return {
+          data: undefined,
+          sources: [],
+          warnings: [`Provider "${parsed.providerId}" is not configured.`],
+        };
+      }
+
+      const result = await invoke(targetProvider, parsed.rawId);
+      return {
+        data: result.data,
+        sources: [result.source],
+        warnings: result.warnings ? [...result.warnings] : [],
+      };
+    }
+
+    const eligible = this.getActiveProviders(sport);
+    if (eligible.length === 0) {
+      return {
+        data: undefined,
+        sources: [],
+        warnings: [
+          sport
+            ? `No configured provider supports sport "${sport}".`
+            : "No configured providers available.",
+        ],
+      };
+    }
+
+    const sources: SourceAttribution[] = [];
+    const warnings: string[] = [];
+    let successCount = 0;
+    let lastData: T | undefined;
+
+    for (const provider of eligible) {
+      try {
+        const result = await invoke(provider, id);
+        successCount += 1;
+        sources.push(result.source);
+        if (result.warnings) {
+          warnings.push(...result.warnings);
+        }
+        lastData = result.data;
+        if (hasMatch(result.data)) {
+          return {
+            data: result.data,
+            sources,
+            warnings,
+          };
+        }
+      } catch (error) {
+        warnings.push(
+          `Provider "${provider.id}" failed: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+
+    if (successCount === 0) {
+      throw new Error(`All providers failed: ${warnings.join("; ")}`);
+    }
+
+    return {
+      data: lastData,
+      sources,
+      warnings,
+    };
+  }
+}

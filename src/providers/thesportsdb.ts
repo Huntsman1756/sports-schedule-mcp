@@ -1,0 +1,769 @@
+import {
+  type BroadcastInfo,
+  type Competition,
+  type EventScore,
+  type ProviderResult,
+  type ScheduleStatus,
+  type Sport,
+  type SportEvent,
+  type SportsProviderAdapter,
+  type Team,
+} from "../types.js";
+
+const DEFAULT_API_KEY = "123";
+const DEFAULT_BASE_URL = "https://www.thesportsdb.com/api/v1/json";
+const PROVIDER_ID = "thesportsdb";
+const PROVIDER_DISPLAY_NAME = "TheSportsDB";
+const PROVIDER_ATTRIBUTION =
+  "Sports data provided by TheSportsDB (https://www.thesportsdb.com)";
+const REQUEST_TIMEOUT_MS = 10_000;
+const USER_AGENT =
+  "sports-schedule-mcp/0.1.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
+
+const SPORT_TO_THESPORTSDB: Record<Sport, string> = {
+  football: "Soccer",
+  basketball: "Basketball",
+  f1: "Motorsport",
+  baseball: "Baseball",
+  rugby: "Rugby",
+};
+
+const THESPORTSDB_TO_SPORT: Record<string, Sport> = {
+  soccer: "football",
+  football: "football",
+  basketball: "basketball",
+  motorsport: "f1",
+  baseball: "baseball",
+  rugby: "rugby",
+};
+
+interface CuratedCompetitionEntry {
+  rawId: string;
+  code: string;
+  name: string;
+  sport: Sport;
+  country: string;
+}
+
+const CURATED_COMPETITIONS: readonly CuratedCompetitionEntry[] = [
+  {
+    rawId: "4335",
+    code: "PD",
+    name: "LaLiga",
+    sport: "football",
+    country: "Spain",
+  },
+  {
+    rawId: "4480",
+    code: "CL",
+    name: "UEFA Champions League",
+    sport: "football",
+    country: "Europe",
+  },
+  {
+    rawId: "4483",
+    code: "CDR",
+    name: "Copa del Rey",
+    sport: "football",
+    country: "Spain",
+  },
+  {
+    rawId: "4328",
+    code: "PL",
+    name: "Premier League",
+    sport: "football",
+    country: "England",
+  },
+  {
+    rawId: "4332",
+    code: "SA",
+    name: "Serie A",
+    sport: "football",
+    country: "Italy",
+  },
+  {
+    rawId: "4331",
+    code: "BL1",
+    name: "Bundesliga",
+    sport: "football",
+    country: "Germany",
+  },
+  {
+    rawId: "4387",
+    code: "NBA",
+    name: "NBA",
+    sport: "basketball",
+    country: "USA",
+  },
+  {
+    rawId: "4408",
+    code: "ACB",
+    name: "Liga ACB",
+    sport: "basketball",
+    country: "Spain",
+  },
+  {
+    rawId: "4370",
+    code: "F1",
+    name: "Formula 1",
+    sport: "f1",
+    country: "International",
+  },
+  {
+    rawId: "4424",
+    code: "MLB",
+    name: "MLB",
+    sport: "baseball",
+    country: "USA",
+  },
+  {
+    rawId: "4714",
+    code: "6N",
+    name: "Six Nations",
+    sport: "rugby",
+    country: "Europe",
+  },
+] as const;
+
+const CODE_TO_LEAGUE_ID: Record<string, string> = Object.fromEntries(
+  CURATED_COMPETITIONS.map((entry) => [entry.code.toUpperCase(), entry.rawId]),
+);
+
+const LEAGUE_ID_TO_CURATED: Record<string, CuratedCompetitionEntry> =
+  Object.fromEntries(
+    CURATED_COMPETITIONS.map((entry) => [entry.rawId, entry]),
+  );
+
+export interface TheSportsDbAdapterOptions {
+  apiKey?: string;
+  baseUrl?: string;
+  fetchFn?: typeof fetch;
+}
+
+export interface TheSportsDbRawTeam {
+  idTeam?: string | null;
+  strTeam?: string | null;
+  strTeamShort?: string | null;
+  strTeamAlternate?: string | null;
+  strSport?: string | null;
+  strCountry?: string | null;
+  strStadium?: string | null;
+}
+
+export interface TheSportsDbRawEvent {
+  idEvent?: string | null;
+  idLeague?: string | null;
+  strLeague?: string | null;
+  strSport?: string | null;
+  strSeason?: string | null;
+  intRound?: string | null;
+  strEvent?: string | null;
+  idHomeTeam?: string | null;
+  strHomeTeam?: string | null;
+  idAwayTeam?: string | null;
+  strAwayTeam?: string | null;
+  intHomeScore?: string | number | null;
+  intAwayScore?: string | number | null;
+  dateEvent?: string | null;
+  strTime?: string | null;
+  strTimestamp?: string | null;
+  strStatus?: string | null;
+  strVenue?: string | null;
+  strTVStation?: string | null;
+}
+
+interface TheSportsDbTeamsResponse {
+  teams?: TheSportsDbRawTeam[] | null;
+}
+
+interface TheSportsDbEventsResponse {
+  events?: TheSportsDbRawEvent[] | null;
+}
+
+export interface ClassifiedStatus {
+  scheduleStatus: ScheduleStatus;
+  scheduleStatusReason: string;
+}
+
+function cleanString(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function isPlaceholderTime(strTime: string | null | undefined): boolean {
+  const cleaned = cleanString(strTime);
+  if (!cleaned) return true;
+  const upper = cleaned.toUpperCase();
+  if (upper === "TBD") return true;
+  if (
+    cleaned === "00:00" ||
+    cleaned === "00:00:00" ||
+    cleaned.startsWith("00:00:00")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function classifyTheSportsDbStatus(
+  rawEvent: TheSportsDbRawEvent,
+): ClassifiedStatus {
+  const statusText = cleanString(rawEvent.strStatus) ?? "";
+
+  if (/postponed/i.test(statusText) || /\bpst\b/i.test(statusText)) {
+    return {
+      scheduleStatus: "postponed",
+      scheduleStatusReason: "Event marked as postponed by TheSportsDB.",
+    };
+  }
+
+  if (/cancell?ed/i.test(statusText) || /\bcanc\b/i.test(statusText)) {
+    return {
+      scheduleStatus: "cancelled",
+      scheduleStatusReason: "Event marked as cancelled by TheSportsDB.",
+    };
+  }
+
+  if (
+    /match\s+finished/i.test(statusText) ||
+    /\b(ft|aet|pen)\b/i.test(statusText)
+  ) {
+    return {
+      scheduleStatus: "finished",
+      scheduleStatusReason: "Event marked as finished by TheSportsDB.",
+    };
+  }
+
+  if (/\b(1h|2h|ht|live)\b/i.test(statusText)) {
+    return {
+      scheduleStatus: "live",
+      scheduleStatusReason:
+        "Event is currently live according to TheSportsDB.",
+    };
+  }
+
+  const dateEvent = cleanString(rawEvent.dateEvent);
+  if (!dateEvent) {
+    return {
+      scheduleStatus: "tbd",
+      scheduleStatusReason: "Event date has not been published yet.",
+    };
+  }
+
+  if (isPlaceholderTime(rawEvent.strTime)) {
+    return {
+      scheduleStatus: "provisional",
+      scheduleStatusReason:
+        "Date listed without a confirmed kickoff time (midnight/empty placeholder).",
+    };
+  }
+
+  return {
+    scheduleStatus: "confirmed",
+    scheduleStatusReason: "Kickoff date and time published by TheSportsDB.",
+  };
+}
+
+function parseIsoTimestampUtc(value: string): string | null {
+  const isoLikeMatch = value.match(
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})?$/i,
+  );
+  if (!isoLikeMatch) return null;
+
+  const [, datePart, timePart, tzPart] = isoLikeMatch;
+  const normalizedTime = timePart.length === 5 ? `${timePart}:00` : timePart;
+  const normalizedTz = tzPart ? tzPart.toUpperCase() : "Z";
+  const parsed = new Date(`${datePart}T${normalizedTime}${normalizedTz}`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function buildStartTimeUtc(rawEvent: TheSportsDbRawEvent): string | null {
+  const dateEvent = cleanString(rawEvent.dateEvent);
+  if (!dateEvent || isPlaceholderTime(rawEvent.strTime)) {
+    return null;
+  }
+
+  const rawTimestamp = cleanString(rawEvent.strTimestamp);
+  if (rawTimestamp) {
+    const parsedTimestamp = parseIsoTimestampUtc(rawTimestamp);
+    if (parsedTimestamp) {
+      return parsedTimestamp;
+    }
+  }
+
+  const rawTime = cleanString(rawEvent.strTime);
+  if (!rawTime || !/^\d{4}-\d{2}-\d{2}$/.test(dateEvent)) {
+    return null;
+  }
+
+  const strippedTzWords = rawTime.replace(/\s+(GMT|UTC)$/i, "").trim();
+  const timeMatch = strippedTzWords.match(
+    /^(\d{2}:\d{2}(?::\d{2})?)(Z|[+-]\d{2}:?\d{2})?$/i,
+  );
+  if (!timeMatch) {
+    return null;
+  }
+
+  const [, hhmmss, tzPart] = timeMatch;
+  const normalizedTime = hhmmss.length === 5 ? `${hhmmss}:00` : hhmmss;
+  const normalizedTz = tzPart ? tzPart.toUpperCase() : "Z";
+  const parsed = new Date(`${dateEvent}T${normalizedTime}${normalizedTz}`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function parseScoreValue(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function mapTheSportsDbSport(rawSport: string | null | undefined): Sport | undefined {
+  const cleaned = cleanString(rawSport);
+  if (!cleaned) return undefined;
+  return THESPORTSDB_TO_SPORT[cleaned.toLowerCase()];
+}
+
+function stripProviderPrefix(value: string): string {
+  const trimmed = value.trim();
+  const prefix = `${PROVIDER_ID}:`;
+  return trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+}
+
+function resolveLeagueId(competitionId: string): string {
+  const raw = stripProviderPrefix(competitionId).trim();
+  const fromCode = CODE_TO_LEAGUE_ID[raw.toUpperCase()];
+  return fromCode ?? raw;
+}
+
+export class TheSportsDBAdapter implements SportsProviderAdapter {
+  readonly id = PROVIDER_ID;
+  readonly displayName = PROVIDER_DISPLAY_NAME;
+  readonly attribution = PROVIDER_ATTRIBUTION;
+  readonly supportedSports = [
+    "football",
+    "basketball",
+    "f1",
+    "baseball",
+    "rugby",
+  ] as const;
+
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(options?: TheSportsDbAdapterOptions) {
+    this.apiKey = (options?.apiKey ?? DEFAULT_API_KEY).trim();
+    this.baseUrl = (options?.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.fetchFn = options?.fetchFn ?? globalThis.fetch;
+  }
+
+  isConfigured(): boolean {
+    return Boolean(this.apiKey);
+  }
+
+  async listCompetitions(
+    sport?: Sport,
+  ): Promise<ProviderResult<Competition[]>> {
+    const entries = sport
+      ? CURATED_COMPETITIONS.filter((c) => c.sport === sport)
+      : CURATED_COMPETITIONS;
+
+    const competitions: Competition[] = entries.map((entry) => ({
+      id: `${this.id}:${entry.rawId}`,
+      code: entry.code,
+      name: entry.name,
+      sport: entry.sport,
+      country: entry.country,
+      provider: this.id,
+    }));
+
+    return {
+      data: competitions,
+      source: {
+        provider: this.id,
+        attribution: this.attribution,
+        sourceUrl: "https://www.thesportsdb.com",
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  async searchTeams(
+    query: string,
+    sport?: Sport,
+  ): Promise<ProviderResult<Team[]>> {
+    const trimmedQuery = query.trim();
+    if (!trimmedQuery) {
+      return {
+        data: [],
+        source: {
+          provider: this.id,
+          attribution: this.attribution,
+          sourceUrl: "https://www.thesportsdb.com",
+          fetchedAt: new Date().toISOString(),
+        },
+      };
+    }
+
+    const url = this.buildUrl(
+      `searchteams.php?t=${encodeURIComponent(trimmedQuery)}`,
+    );
+    const { payload, fetchedAt, safeUrl } =
+      await this.fetchJson<TheSportsDbTeamsResponse>(url);
+
+    const expectedSportsDbSport = sport ? SPORT_TO_THESPORTSDB[sport] : undefined;
+    const rawTeams = payload.teams ?? [];
+    const teams: Team[] = [];
+
+    for (const rawTeam of rawTeams) {
+      const idTeam = cleanString(rawTeam.idTeam);
+      const name = cleanString(rawTeam.strTeam);
+      if (!idTeam || !name) continue;
+
+      if (expectedSportsDbSport) {
+        const rawSport = cleanString(rawTeam.strSport);
+        if (
+          !rawSport ||
+          rawSport.toLowerCase() !== expectedSportsDbSport.toLowerCase()
+        ) {
+          continue;
+        }
+      }
+
+      const mappedSport = sport ?? mapTheSportsDbSport(rawTeam.strSport);
+      if (!mappedSport) continue;
+
+      const shortName = cleanString(rawTeam.strTeamShort);
+      const tla =
+        shortName && shortName.length <= 5 ? shortName.toUpperCase() : undefined;
+
+      teams.push({
+        id: `${this.id}:${idTeam}`,
+        name,
+        ...(shortName ? { shortName } : {}),
+        ...(tla ? { tla } : {}),
+        sport: mappedSport,
+        ...(cleanString(rawTeam.strCountry)
+          ? { country: cleanString(rawTeam.strCountry) }
+          : {}),
+        ...(cleanString(rawTeam.strStadium)
+          ? { venue: cleanString(rawTeam.strStadium) }
+          : {}),
+        provider: this.id,
+      });
+    }
+
+    return {
+      data: teams,
+      source: {
+        provider: this.id,
+        attribution: this.attribution,
+        sourceUrl: safeUrl,
+        fetchedAt,
+      },
+    };
+  }
+
+  async getTeamSchedule(
+    teamId: string,
+    options?: {
+      sport?: Sport;
+      fromDate?: string;
+      toDate?: string;
+      limit?: number;
+    },
+  ): Promise<ProviderResult<SportEvent[]>> {
+    const rawTeamId = stripProviderPrefix(teamId);
+    if (!rawTeamId) {
+      throw new Error("Team ID cannot be empty.");
+    }
+
+    const url = this.buildUrl(
+      `eventsnext.php?id=${encodeURIComponent(rawTeamId)}`,
+    );
+    const { payload, fetchedAt, safeUrl } =
+      await this.fetchJson<TheSportsDbEventsResponse>(url);
+
+    const events = this.mapAndFilterEvents(payload.events ?? [], {
+      sourceUrl: safeUrl,
+      fetchedAt,
+      sport: options?.sport,
+      fromDate: options?.fromDate,
+      toDate: options?.toDate,
+      limit: options?.limit,
+    });
+
+    return {
+      data: events,
+      source: {
+        provider: this.id,
+        attribution: this.attribution,
+        sourceUrl: safeUrl,
+        fetchedAt,
+      },
+    };
+  }
+
+  async getCompetitionSchedule(
+    competitionId: string,
+    options?: {
+      sport?: Sport;
+      round?: string;
+      fromDate?: string;
+      toDate?: string;
+      limit?: number;
+    },
+  ): Promise<ProviderResult<SportEvent[]>> {
+    const leagueId = resolveLeagueId(competitionId);
+    if (!leagueId) {
+      throw new Error("Competition ID cannot be empty.");
+    }
+
+    const url = this.buildUrl(
+      `eventsnextleague.php?id=${encodeURIComponent(leagueId)}`,
+    );
+    const { payload, fetchedAt, safeUrl } =
+      await this.fetchJson<TheSportsDbEventsResponse>(url);
+
+    const curated = LEAGUE_ID_TO_CURATED[leagueId];
+    const events = this.mapAndFilterEvents(payload.events ?? [], {
+      sourceUrl: safeUrl,
+      fetchedAt,
+      sport: options?.sport,
+      fallbackSport: curated?.sport,
+      round: options?.round,
+      fromDate: options?.fromDate,
+      toDate: options?.toDate,
+      limit: options?.limit,
+    });
+
+    return {
+      data: events,
+      source: {
+        provider: this.id,
+        attribution: this.attribution,
+        sourceUrl: safeUrl,
+        fetchedAt,
+      },
+    };
+  }
+
+  async getEventDetails(
+    eventId: string,
+  ): Promise<ProviderResult<SportEvent | null>> {
+    const rawEventId = stripProviderPrefix(eventId);
+    if (!rawEventId) {
+      throw new Error("Event ID cannot be empty.");
+    }
+
+    const url = this.buildUrl(
+      `lookupevent.php?id=${encodeURIComponent(rawEventId)}`,
+    );
+    const { payload, fetchedAt, safeUrl } =
+      await this.fetchJson<TheSportsDbEventsResponse>(url);
+
+    const rawEvent = payload.events?.[0];
+    const mapped = rawEvent
+      ? this.mapEvent(rawEvent, safeUrl, fetchedAt)
+      : null;
+
+    return {
+      data: mapped,
+      source: {
+        provider: this.id,
+        attribution: this.attribution,
+        sourceUrl: safeUrl,
+        fetchedAt,
+      },
+    };
+  }
+
+  private buildUrl(pathAndQuery: string): string {
+    return `${this.baseUrl}/${encodeURIComponent(this.apiKey)}/${pathAndQuery}`;
+  }
+
+  private sanitizeSourceUrl(url: string): string {
+    if (this.apiKey === DEFAULT_API_KEY) {
+      return url;
+    }
+    const encodedKey = encodeURIComponent(this.apiKey);
+    return url.replace(`/${encodedKey}/`, "/[REDACTED]/");
+  }
+
+  private async fetchJson<T>(url: string): Promise<{
+    payload: T;
+    fetchedAt: string;
+    safeUrl: string;
+  }> {
+    if (!this.isConfigured()) {
+      throw new Error("TheSportsDB API key is not configured.");
+    }
+
+    const safeUrl = this.sanitizeSourceUrl(url);
+    const fetchFn = this.fetchFn;
+    const response = await fetchFn(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": USER_AGENT,
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        `TheSportsDB request failed (${response.status} ${response.statusText}) for ${safeUrl}`,
+      );
+    }
+
+    const payload = (await response.json()) as T;
+    return {
+      payload,
+      fetchedAt: new Date().toISOString(),
+      safeUrl,
+    };
+  }
+
+  private mapAndFilterEvents(
+    rawEvents: TheSportsDbRawEvent[],
+    params: {
+      sourceUrl: string;
+      fetchedAt: string;
+      sport?: Sport;
+      fallbackSport?: Sport;
+      round?: string;
+      fromDate?: string;
+      toDate?: string;
+      limit?: number;
+    },
+  ): SportEvent[] {
+    const targetRound = cleanString(params.round);
+    const results: SportEvent[] = [];
+
+    for (const rawEvent of rawEvents) {
+      if (targetRound !== undefined) {
+        const eventRound = cleanString(rawEvent.intRound);
+        if (eventRound !== targetRound) {
+          continue;
+        }
+      }
+
+      const mapped = this.mapEvent(
+        rawEvent,
+        params.sourceUrl,
+        params.fetchedAt,
+        params.fallbackSport,
+      );
+      if (!mapped) continue;
+
+      if (params.sport && mapped.sport !== params.sport) {
+        continue;
+      }
+
+      if (params.fromDate && (!mapped.date || mapped.date < params.fromDate)) {
+        continue;
+      }
+
+      if (params.toDate && (!mapped.date || mapped.date > params.toDate)) {
+        continue;
+      }
+
+      results.push(mapped);
+
+      if (params.limit && params.limit > 0 && results.length >= params.limit) {
+        break;
+      }
+    }
+
+    return results;
+  }
+
+  private mapEvent(
+    rawEvent: TheSportsDbRawEvent,
+    sourceUrl: string,
+    fetchedAt: string,
+    fallbackSport?: Sport,
+  ): SportEvent | null {
+    const rawId = cleanString(rawEvent.idEvent);
+    if (!rawId) return null;
+
+    const leagueId = cleanString(rawEvent.idLeague);
+    const curated = leagueId ? LEAGUE_ID_TO_CURATED[leagueId] : undefined;
+    const sport =
+      mapTheSportsDbSport(rawEvent.strSport) ??
+      curated?.sport ??
+      fallbackSport ??
+      "football";
+
+    const competitionName =
+      cleanString(rawEvent.strLeague) ?? curated?.name ?? "Unknown Competition";
+
+    const homeTeamId = cleanString(rawEvent.idHomeTeam);
+    const awayTeamId = cleanString(rawEvent.idAwayTeam);
+    const homeTeamName =
+      cleanString(rawEvent.strHomeTeam) ??
+      cleanString(rawEvent.strEvent) ??
+      "TBD";
+    const awayTeamName = cleanString(rawEvent.strAwayTeam) ?? "";
+
+    const { scheduleStatus, scheduleStatusReason } =
+      classifyTheSportsDbStatus(rawEvent);
+    const date = cleanString(rawEvent.dateEvent) ?? null;
+    const startTimeUtc = buildStartTimeUtc(rawEvent);
+
+    const homeScore = parseScoreValue(rawEvent.intHomeScore);
+    const awayScore = parseScoreValue(rawEvent.intAwayScore);
+    const score: EventScore | undefined =
+      homeScore !== null || awayScore !== null
+        ? { home: homeScore, away: awayScore }
+        : undefined;
+
+    const tvStation = cleanString(rawEvent.strTVStation);
+    const broadcasts: BroadcastInfo[] | undefined = tvStation
+      ? [{ channel: tvStation }]
+      : undefined;
+
+    const round = cleanString(rawEvent.intRound);
+    const season = cleanString(rawEvent.strSeason);
+    const venue = cleanString(rawEvent.strVenue);
+
+    return {
+      id: `${this.id}:${rawId}`,
+      sport,
+      competition: {
+        id: leagueId ? `${this.id}:${leagueId}` : `${this.id}:unknown`,
+        ...(curated?.code ? { code: curated.code } : {}),
+        name: competitionName,
+      },
+      ...(season ? { season } : {}),
+      ...(round ? { round } : {}),
+      homeTeam: {
+        ...(homeTeamId ? { id: `${this.id}:${homeTeamId}` } : {}),
+        name: homeTeamName,
+      },
+      awayTeam: {
+        ...(awayTeamId ? { id: `${this.id}:${awayTeamId}` } : {}),
+        name: awayTeamName,
+      },
+      startTimeUtc,
+      date,
+      scheduleStatus,
+      scheduleStatusReason,
+      ...(venue ? { venue } : {}),
+      ...(score ? { score } : {}),
+      ...(broadcasts ? { broadcasts } : {}),
+      source: {
+        provider: this.id,
+        attribution: this.attribution,
+        sourceUrl,
+        fetchedAt,
+      },
+    };
+  }
+}

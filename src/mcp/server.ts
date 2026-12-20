@@ -1,0 +1,573 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { SportsScheduleService } from "../service.js";
+import {
+  SUPPORTED_SPORTS,
+  type Competition,
+  type ScheduleStatus,
+  type SourceAttribution,
+  type SportEvent,
+  type Team,
+} from "../types.js";
+
+export const SERVER_INFO = {
+  name: "sports-schedule-mcp",
+  version: "0.1.0",
+} as const;
+
+export const READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+} as const;
+
+const STATUS_LABELS: Record<ScheduleStatus, string> = {
+  confirmed: "[CONFIRMED]",
+  provisional: "[PROVISIONAL]",
+  postponed: "[POSTPONED]",
+  cancelled: "[CANCELLED]",
+  finished: "[FINISHED]",
+  live: "[LIVE]",
+  tbd: "[TBD]",
+};
+
+function formatStatusLabel(status: ScheduleStatus): string {
+  return STATUS_LABELS[status];
+}
+
+function formatScore(event: SportEvent): string {
+  if (!event.score) return "";
+  const { home, away } = event.score;
+  if (home === null || away === null) return "";
+  return ` (${home} - ${away})`;
+}
+
+function formatEventTime(event: SportEvent): string {
+  const parts: string[] = [];
+  if (event.localTime) {
+    parts.push(
+      event.timezone
+        ? `${event.localTime} (${event.timezone})`
+        : event.localTime,
+    );
+  } else if (event.date) {
+    parts.push(`${event.date} (time not yet confirmed)`);
+  } else {
+    parts.push("Date/time TBD");
+  }
+
+  if (event.startTimeUtc) {
+    parts.push(`UTC: ${event.startTimeUtc}`);
+  }
+
+  return parts.join(" | ");
+}
+
+function formatBroadcasts(event: SportEvent): string | null {
+  if (!event.broadcasts || event.broadcasts.length === 0) {
+    return null;
+  }
+  return event.broadcasts
+    .map((b) => {
+      const country = b.country ? ` (${b.country})` : "";
+      const notes = b.notes ? ` - ${b.notes}` : "";
+      return `${b.channel}${country}${notes}`;
+    })
+    .join(", ");
+}
+
+function formatEventMarkdown(event: SportEvent): string {
+  const statusTag = formatStatusLabel(event.scheduleStatus);
+  const score = formatScore(event);
+  const compLabel = event.competition.code
+    ? `${event.competition.name} (${event.competition.code})`
+    : event.competition.name;
+  const roundLabel = event.round ? ` - ${event.round}` : "";
+
+  const lines: string[] = [
+    `- ${statusTag} **${event.homeTeam.name} vs ${event.awayTeam.name}**${score}`,
+    `  - Competition: ${compLabel}${roundLabel}`,
+    `  - Kickoff: ${formatEventTime(event)}`,
+  ];
+
+  if (event.scheduleStatusReason) {
+    lines.push(`  - Schedule note: ${event.scheduleStatusReason}`);
+  }
+  if (event.venue) {
+    lines.push(`  - Venue: ${event.venue}`);
+  }
+
+  const broadcasts = formatBroadcasts(event);
+  if (broadcasts) {
+    lines.push(`  - Broadcasts: ${broadcasts}`);
+  }
+
+  lines.push(`  - Event ID: \`${event.id}\` | Source: ${event.source.provider}`);
+  return lines.join("\n");
+}
+
+function formatFooterMarkdown(
+  sources: SourceAttribution[],
+  warnings: string[],
+): string {
+  const sections: string[] = [];
+
+  if (warnings.length > 0) {
+    sections.push(
+      `### Warnings\n${warnings.map((warning) => `- ${warning}`).join("\n")}`,
+    );
+  }
+
+  if (sources.length > 0) {
+    const sourceLines = sources.map((s) => {
+      const urlPart = s.sourceUrl ? ` (${s.sourceUrl})` : "";
+      return `- ${s.attribution}${urlPart} — fetched ${s.fetchedAt}`;
+    });
+    sections.push(`### Data Sources\n${sourceLines.join("\n")}`);
+  }
+
+  return sections.join("\n\n");
+}
+
+function formatCompetitionsMarkdown(
+  competitions: Competition[],
+  sources: SourceAttribution[],
+  warnings: string[],
+  sport?: string,
+): string {
+  const header = `## Competitions${sport ? ` (${sport})` : ""} — ${competitions.length} found`;
+  const body =
+    competitions.length === 0
+      ? "No competitions found matching the criteria."
+      : competitions
+          .map((c) => {
+            const details: string[] = [`ID: \`${c.id}\``];
+            if (c.code) details.push(`Code: ${c.code}`);
+            if (c.country) details.push(c.country);
+            if (c.season) details.push(`Season: ${c.season}`);
+            details.push(`Provider: ${c.provider}`);
+            return `- **${c.name}** (${details.join(" | ")})`;
+          })
+          .join("\n");
+
+  const footer = formatFooterMarkdown(sources, warnings);
+  return [header, body, footer].filter(Boolean).join("\n\n");
+}
+
+function formatTeamsMarkdown(
+  query: string,
+  teams: Team[],
+  sources: SourceAttribution[],
+  warnings: string[],
+  sport?: string,
+): string {
+  const header = `## Team Search: "${query}"${sport ? ` (${sport})` : ""} — ${teams.length} found`;
+  const body =
+    teams.length === 0
+      ? "No teams found matching your query."
+      : teams
+          .map((t) => {
+            const meta: string[] = [`ID: \`${t.id}\``];
+            if (t.tla) meta.push(`TLA: ${t.tla}`);
+            else if (t.shortName) meta.push(t.shortName);
+            if (t.country) meta.push(t.country);
+            if (t.venue) meta.push(`Venue: ${t.venue}`);
+            meta.push(`Provider: ${t.provider}`);
+            return `- **${t.name}** (${meta.join(" | ")})`;
+          })
+          .join("\n");
+
+  const footer = formatFooterMarkdown(sources, warnings);
+  return [header, body, footer].filter(Boolean).join("\n\n");
+}
+
+function formatEventsListMarkdown(
+  title: string,
+  events: SportEvent[],
+  sources: SourceAttribution[],
+  warnings: string[],
+): string {
+  const confirmedCount = events.filter(
+    (e) => e.scheduleStatus === "confirmed",
+  ).length;
+  const provisionalCount = events.filter(
+    (e) => e.scheduleStatus === "provisional",
+  ).length;
+
+  const summary =
+    events.length === 0
+      ? "No events found matching the criteria."
+      : `Found ${events.length} event(s) (${confirmedCount} confirmed, ${provisionalCount} provisional).`;
+
+  const body = events.map(formatEventMarkdown).join("\n");
+  const footer = formatFooterMarkdown(sources, warnings);
+  return [`## ${title}`, summary, body, footer].filter(Boolean).join("\n\n");
+}
+
+function createErrorResult(message: string): CallToolResult {
+  return {
+    isError: true,
+    content: [{ type: "text", text: message }],
+  };
+}
+
+function toErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+async function runToolSafely(
+  fn: () => Promise<CallToolResult>,
+): Promise<CallToolResult> {
+  try {
+    return await fn();
+  } catch (error) {
+    return createErrorResult(`Error: ${toErrorMessage(error)}`);
+  }
+}
+
+function normalizeOptionalText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Create and configure an McpServer instance with all read-only sports schedule tools.
+ */
+export function createMcpServer(service: SportsScheduleService): McpServer {
+  const server = new McpServer(SERVER_INFO);
+
+  server.registerTool(
+    "list_competitions",
+    {
+      title: "List Competitions",
+      description:
+        "List available sports competitions and leagues from configured providers.",
+      inputSchema: {
+        sport: z
+          .enum(SUPPORTED_SPORTS)
+          .default("football")
+          .describe("Sport to list competitions for (defaults to 'football')."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const result = await service.listCompetitions(args.sport);
+        const text = formatCompetitionsMarkdown(
+          result.competitions,
+          result.sources,
+          result.warnings,
+          args.sport,
+        );
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            sport: args.sport,
+            count: result.competitions.length,
+            competitions: result.competitions,
+            sources: result.sources,
+            warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "search_teams",
+    {
+      title: "Search Teams",
+      description:
+        "Search teams by name to resolve namespaced team IDs for schedule queries.",
+      inputSchema: {
+        query: z
+          .string()
+          .min(2)
+          .describe("Team name or partial query (minimum 2 characters)."),
+        sport: z
+          .enum(SUPPORTED_SPORTS)
+          .default("football")
+          .describe("Sport to search within (defaults to 'football')."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const query = args.query.trim();
+        if (query.length < 2) {
+          return createErrorResult(
+            "Error: 'query' must contain at least 2 non-whitespace characters.",
+          );
+        }
+
+        const result = await service.searchTeams(query, args.sport);
+        const text = formatTeamsMarkdown(
+          query,
+          result.teams,
+          result.sources,
+          result.warnings,
+          args.sport,
+        );
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            query,
+            sport: args.sport,
+            count: result.teams.length,
+            teams: result.teams,
+            sources: result.sources,
+            warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_team_schedule",
+    {
+      title: "Get Team Schedule",
+      description:
+        "Get upcoming or recent matches for a team, explicitly distinguishing [CONFIRMED] kickoff times from [PROVISIONAL] schedules.",
+      inputSchema: {
+        team_id: z
+          .string()
+          .optional()
+          .describe(
+            "Namespaced team ID (e.g. 'football-data:86' or 'thesportsdb:133738').",
+          ),
+        team_name: z
+          .string()
+          .optional()
+          .describe("Team name to look up if team_id is not provided."),
+        sport: z
+          .enum(SUPPORTED_SPORTS)
+          .default("football")
+          .describe("Sport (defaults to 'football')."),
+        from_date: z
+          .string()
+          .optional()
+          .describe("Filter events starting on or after YYYY-MM-DD."),
+        to_date: z
+          .string()
+          .optional()
+          .describe("Filter events on or before YYYY-MM-DD."),
+        confirmed_only: z
+          .boolean()
+          .default(false)
+          .describe(
+            "When true, return only matches with confirmed kickoff times.",
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .default(15)
+          .describe("Maximum number of events to return (1-50, default 15)."),
+        timezone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA timezone for local kickoff display (e.g. 'Europe/Madrid').",
+          ),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const teamId = normalizeOptionalText(args.team_id);
+        const teamName = normalizeOptionalText(args.team_name);
+        if (!teamId && !teamName) {
+          return createErrorResult(
+            "Error: Either 'team_id' or 'team_name' must be provided. Use 'search_teams' to find a team_id if needed.",
+          );
+        }
+
+        const result = await service.getTeamSchedule({
+          teamId,
+          teamName,
+          sport: args.sport,
+          fromDate: normalizeOptionalText(args.from_date),
+          toDate: normalizeOptionalText(args.to_date),
+          confirmedOnly: args.confirmed_only,
+          limit: args.limit,
+          timezone: normalizeOptionalText(args.timezone),
+        });
+
+        const title = result.team
+          ? `Team Schedule: ${result.team.name} (${result.team.id})`
+          : `Team Schedule: ${teamName ?? teamId}`;
+
+        const text = formatEventsListMarkdown(
+          title,
+          result.events,
+          result.sources,
+          result.warnings,
+        );
+
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            team: result.team ?? null,
+            count: result.events.length,
+            events: result.events,
+            sources: result.sources,
+            warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_competition_schedule",
+    {
+      title: "Get Competition Schedule",
+      description:
+        "Get fixtures for a competition/league, highlighting [CONFIRMED] vs [PROVISIONAL] kickoff times.",
+      inputSchema: {
+        competition_id: z
+          .string()
+          .min(1)
+          .describe(
+            "Namespaced competition ID (e.g. 'football-data:PD' or 'thesportsdb:4335').",
+          ),
+        sport: z
+          .enum(SUPPORTED_SPORTS)
+          .default("football")
+          .describe("Sport (defaults to 'football')."),
+        round: z
+          .string()
+          .optional()
+          .describe("Optional matchday/round filter (e.g. '31')."),
+        from_date: z
+          .string()
+          .optional()
+          .describe("Filter events starting on or after YYYY-MM-DD."),
+        to_date: z
+          .string()
+          .optional()
+          .describe("Filter events on or before YYYY-MM-DD."),
+        confirmed_only: z
+          .boolean()
+          .default(false)
+          .describe(
+            "When true, return only matches with confirmed kickoff times.",
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .default(20)
+          .describe("Maximum number of events to return (1-100, default 20)."),
+        timezone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA timezone for local kickoff display (e.g. 'Europe/Madrid').",
+          ),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const competitionId = args.competition_id.trim();
+        if (competitionId.length === 0) {
+          return createErrorResult(
+            "Error: 'competition_id' must be a non-empty string.",
+          );
+        }
+
+        const result = await service.getCompetitionSchedule({
+          competitionId,
+          sport: args.sport,
+          round: normalizeOptionalText(args.round),
+          fromDate: normalizeOptionalText(args.from_date),
+          toDate: normalizeOptionalText(args.to_date),
+          confirmedOnly: args.confirmed_only,
+          limit: args.limit,
+          timezone: normalizeOptionalText(args.timezone),
+        });
+
+        const text = formatEventsListMarkdown(
+          `Competition Schedule: ${competitionId}`,
+          result.events,
+          result.sources,
+          result.warnings,
+        );
+
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            competitionId,
+            count: result.events.length,
+            events: result.events,
+            sources: result.sources,
+            warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_event_details",
+    {
+      title: "Get Event Details",
+      description:
+        "Get detailed kickoff confirmation status, local time, venue, score, and broadcasts for a specific event.",
+      inputSchema: {
+        event_id: z
+          .string()
+          .min(1)
+          .describe(
+            "Namespaced event ID (e.g. 'football-data:497410' or 'thesportsdb:2051234').",
+          ),
+        timezone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA timezone for local kickoff display (e.g. 'Europe/Madrid').",
+          ),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) =>
+      runToolSafely(async () => {
+        const eventId = args.event_id.trim();
+        if (eventId.length === 0) {
+          return createErrorResult(
+            "Error: 'event_id' must be a non-empty string.",
+          );
+        }
+
+        const result = await service.getEventDetails(
+          eventId,
+          normalizeOptionalText(args.timezone),
+        );
+
+        const body = result.event
+          ? formatEventMarkdown(result.event)
+          : `No event found for ID \`${eventId}\`.`;
+        const footer = formatFooterMarkdown(result.sources, result.warnings);
+        const text = [`## Event Details: ${eventId}`, body, footer]
+          .filter(Boolean)
+          .join("\n\n");
+
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            event: result.event,
+            sources: result.sources,
+            warnings: result.warnings,
+          },
+        };
+      }),
+  );
+
+  return server;
+}
