@@ -13,6 +13,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
 
+    env:
+      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -40,11 +42,11 @@ jobs:
         run: npm test
 
       - name: Publish to npm
-        if: ${{ secrets.NPM_TOKEN != '' }}
+        if: env.HAS_NPM_TOKEN == 'true'
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Skip npm publish notice
-        if: ${{ secrets.NPM_TOKEN == '' }}
+        if: env.HAS_NPM_TOKEN != 'true'
         run: echo "NPM_TOKEN secret is not configured; skipping npm publish."

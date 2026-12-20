@@ -4,3 +4,4 @@ dist-tests/
 .env
 *.log
 .DS_Store
+*.tgz

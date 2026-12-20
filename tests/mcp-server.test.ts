@@ -559,10 +559,33 @@ describe("Streamable HTTP transport", () => {
       },
     };
 
+    config.http.allowedOrigin = loadConfig({}, {
+      SPORTS_MCP_ALLOWED_ORIGIN: "https://agent.example",
+    }).http.allowedOrigin;
     const httpServer = await startHttpServer(service, config);
     try {
       const address = httpServer.address() as AddressInfo;
       const baseUrl = `http://127.0.0.1:${address.port}`;
+
+      const preflight = await fetch(`${baseUrl}/mcp`, {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://agent.example",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "Mcp-Method,Mcp-Name,MCP-Protocol-Version",
+        },
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get("access-control-allow-origin"), "https://agent.example");
+      const allowed = preflight.headers.get("access-control-allow-headers") ?? "";
+      for (const header of ["Mcp-Method", "Mcp-Name", "MCP-Protocol-Version"]) {
+        assert.ok(allowed.split(", ").includes(header));
+      }
+      const denied = await fetch(`${baseUrl}/mcp`, {
+        method: "POST", headers: { Origin: "https://other.example" },
+      });
+      assert.equal(denied.status, 403);
+      assert.equal(denied.headers.get("access-control-allow-origin"), null);
 
       const healthResponse = await fetch(`${baseUrl}/health`);
       assert.equal(healthResponse.status, 200);
@@ -575,7 +598,7 @@ describe("Streamable HTTP transport", () => {
       };
       assert.equal(healthBody.status, "ok");
       assert.equal(healthBody.name, "sports-schedule-mcp");
-      assert.equal(healthBody.version, "0.4.0");
+      assert.equal(healthBody.version, "0.5.0");
       assert.equal(healthBody.authEnabled, false);
       assert.equal(healthBody.providers[0]?.id, "mock-sports");
 
@@ -594,7 +617,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.4.0");
+      assert.equal(serverInfo?.version, "0.5.0");
       assert.ok(discoverBody.result?.supportedVersions?.includes("2026-07-28"));
     } finally {
       await closeHttpServer(httpServer);
@@ -628,7 +651,7 @@ describe("Streamable HTTP transport", () => {
         authEnabled: boolean;
       };
       assert.equal(healthBody.status, "ok");
-      assert.equal(healthBody.version, "0.4.0");
+      assert.equal(healthBody.version, "0.5.0");
       assert.equal(healthBody.authEnabled, true);
 
       const unauthResponse = await fetch(`${baseUrl}/mcp`, {
@@ -673,7 +696,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.4.0");
+      assert.equal(serverInfo?.version, "0.5.0");
     } finally {
       await closeHttpServer(httpServer);
     }

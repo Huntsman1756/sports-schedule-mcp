@@ -1,0 +1,12 @@
+# sports-schedule-mcp
+
+MCP de solo lectura para calendarios multideporte, partidos, clasificaciones y exportación iCalendar.
+
+- README e instalación: README.md
+- Instrucciones para agentes: SKILL.md
+- Flujos de ejemplo: examples/automations.md
+- Node.js requerido: >=20
+- Transporte local recomendado: stdio
+- Herramientas: list_competitions, search_teams, get_team_schedule, get_competition_schedule, get_competition_standings, get_event_details, export_schedule_ics
+- Respeta estados [CONFIRMED] y [PROVISIONAL]; no presentes fechas provisionales como horas confirmadas.
+- El MCP no crea eventos ni recordatorios. El agente debe usar su propia integración de calendario.

@@ -5,7 +5,44 @@
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-purple.svg)](https://modelcontextprotocol.io/docs/2026-07-28/getting-started/intro)
 
-Open-source, **read-only** Model Context Protocol (MCP) server (v0.4.0) for querying multi-sport schedules, match lifecycle milestones, standings, and calendar exports from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
+Consulta horarios deportivos y clasificaciones, distingue las fechas provisionales y exporta partidos a tu calendario.
+
+> ¿Cuándo juega el Betis? Dime qué partidos tienen hora confirmada y prepara un calendario solo con esos encuentros.
+
+[Catálogo de servidores MCP](https://huntsman1756.github.io/spain-daily-mcp/) · [English quick start](#quick-start)
+
+### Conecta tu agente
+
+Copia este mensaje en un agente con acceso a la terminal y a la configuración MCP de tu equipo.
+
+> Instala https://github.com/Huntsman1756/sports-schedule-mcp siguiendo su [guía para agentes](SKILL.md). Compila con Node.js 20 o superior, registra el servidor local por stdio sin modificar los demás servidores y verifica las herramientas disponibles.
+
+Los avisos recurrentes dependen del programador del agente. Consulta los [ejemplos de automatización](examples/automations.md) y el [índice de documentación](llms.txt).
+
+<details>
+<summary>Uso desde terminal sin cliente MCP</summary>
+
+```bash
+git clone https://github.com/Huntsman1756/sports-schedule-mcp.git
+cd sports-schedule-mcp
+npm ci
+npm run build
+node dist/index.js tools
+echo '{"sport":"basketball"}' | node dist/index.js call list_competitions -
+```
+
+En PowerShell usa `'{"sport":"basketball"}' | node dist/index.js call list_competitions -` con entrada UTF-8. También puedes pasar el objeto JSON como argumento en lugar de `-`. La salida incluye el resultado MCP en JSON. Un error de validación o ejecución devuelve un código de salida distinto de cero.
+
+</details>
+
+### Paquete local y conexión HTTP
+
+Con Node.js 20 o superior, ejecuta `npm ci` y `npm pack` desde el repositorio. El segundo comando compila el servidor y genera un archivo `.tgz`. Usa su ruta absoluta con `npx --yes --package="/ruta/al/paquete.tgz" sports-schedule-mcp tools` para comprobar la instalación. Para iniciar MCP por stdio omite `tools`. No necesitas publicar en npm.
+
+Se usa [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/changelog) con `server/discover` y peticiones independientes. En [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http), los clientes web que envían `Origin` requieren configurar `SPORTS_MCP_ALLOWED_ORIGIN` con el origen exacto del cliente, por ejemplo `https://agente.example` sin barra final. Los clientes sin `Origin` siguen funcionando. Para acceso remoto configura también HTTPS y autenticación.
+
+
+Open-source, **read-only** Model Context Protocol (MCP) server (v0.5.0) for querying multi-sport schedules, match lifecycle milestones, standings, and calendar exports from any compatible AI agent, explicitly distinguishing **confirmed** (`[CONFIRMED]`) kickoff times from **provisional** (`[PROVISIONAL]`) fixtures.
 
 Built on `@modelcontextprotocol/server` v2, `sports-schedule-mcp` implements **MCP 2026-07-28** compliance with automatic backward compatibility for **`2025-*`** clients over both `stdio` (via `serveStdio`) and stateless `Streamable HTTP` (via `createMcpHandler`).
 
@@ -62,6 +99,30 @@ Default provider priority: `football-data,jolpica-f1,ics,thesportsdb`. When `FOO
 ---
 
 ## Quick Start
+
+### Para empezar (español)
+
+Con Node.js 20 o posterior, conecta este servidor MCP local a tu agente mediante `stdio`. Desde la carpeta del proyecto:
+
+```bash
+npm install
+npm run build
+```
+
+En la configuración MCP del agente, usa `node` como comando y la ruta absoluta a `dist/index.js` como argumento:
+
+```json
+{
+  "mcpServers": {
+    "sports-schedule-mcp": {
+      "command": "node",
+      "args": ["/ruta/absoluta/sports-schedule-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+Reinicia o recarga el agente. En Windows, sustituye la ruta por una ruta absoluta como `C:\\Users\\tu-usuario\\sports-schedule-mcp\\dist\\index.js`. El servidor consulta calendarios y resultados; el agente puede preparar recordatorios o eventos, pero debe usar la integración de calendario disponible en el propio agente para programarlos. Ver [SKILL.md](SKILL.md) y [ejemplos de automatización](examples/automations.md).
 
 Prerequisites: **Node.js >= 20.0.0**.
 
@@ -122,7 +183,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
