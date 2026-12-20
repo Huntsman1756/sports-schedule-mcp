@@ -40,7 +40,8 @@ The server ships ready to run out of the box and supports multi-sport queries ac
 | Provider | ID | Configuration | Supported Sports | Coverage & Highlights |
 | :--- | :--- | :--- | :--- | :--- |
 | **Football-Data.org** | `football-data` | Optional — **BYOK** (`FOOTBALL_DATA_API_KEY`) | `football` | Free-tier team search covers 10 competitions (`PD`, `CL`, `PL`, `SA`, `BL1`, `FL1`, `DED`, `PPL`, `ELC`, `BSA`) with in-memory caching and smart nickname/alias matching (`Barça`, `Atleti`, `Inter`, `PSG`, `Man Utd`, etc.). Accurately distinguishes `TIMED` (confirmed kickoff) from `SCHEDULED` (provisional date). EL/ECL require a paid tier. |
-| **Jolpica-F1** | `jolpica-f1` | Works out of the box (**no API key required**; configurable via `JOLPICA_F1_BASE_URL`) | `f1` | Open-source Ergast successor covering the full-season Formula 1 race schedule (confirmed UTC race times) plus Drivers & Constructors Championship standings. |
+| **OpenFootball** | `openfootball` | Works out of the box (**no API key required**) | `football` | Keyless CC0 season calendars and match results for 5 leagues (`PL` Premier League, `PD` Primera División, `BL1` Bundesliga, `SA` Serie A, `FL1` Ligue 1) via `openfootball/football.json`. Marks unplayed dates as `provisional` because kickoff times are not established by OpenFootball. |
+| **Jolpica-F1** (+ **OpenF1** in `get_motorsport_weekend`) | `jolpica-f1` | Works out of the box (**no API key required**; configurable via `JOLPICA_F1_BASE_URL`) | `f1` | Open-source Ergast successor covering the full-season Formula 1 race schedule (confirmed UTC race times) plus Drivers & Constructors Championship standings. In `get_motorsport_weekend`, merges with **OpenF1** (`api.openf1.org`) for practice, qualifying, sprint, and race session calendars with cancellation flags. |
 | **Custom ICS Feeds** | `ics` | Optional — `SPORTS_MCP_ICS_FEEDS` or `providers.ics.feeds` | Any of the 14 supported sports (configured per feed) | Plug in any public club or league `.ics` URL for unsupported or local competitions (e.g., futsal, padel, lower divisions) with zero scraping. |
 | **TheSportsDB** | `thesportsdb` | Works out of the box (defaults to public test key `"123"`; configurable via `THESPORTSDB_API_KEY`) | `football`, `basketball`, `f1`, `motogp`, `tennis`, `cycling`, `handball`, `american_football`, `ice_hockey`, `fighting`, `golf`, `cricket`, `baseball`, `rugby` | Curated coverage across Football, Basketball, Motorsport (F1 & MotoGP), Tennis, Cycling, Handball, American Football, Ice Hockey, Fighting, Golf, Cricket, Baseball, and Rugby (see table below). |
 
@@ -62,13 +63,13 @@ The server ships ready to run out of the box and supports multi-sport queries ac
 | **Baseball** (`baseball`) | MLB (`MLB`/`4424`) |
 | **Rugby** (`rugby`) | Six Nations (`6N`/`4714`) |
 
-Default provider priority: `football-data,jolpica-f1,ics,thesportsdb`. When `FOOTBALL_DATA_API_KEY` is not set, `football-data` is gracefully skipped; when no custom `.ics` feeds are configured, `ics` is skipped; and queries automatically fall back to `jolpica-f1` (for Formula 1) and `thesportsdb`.
+Default provider priority: `football-data,openfootball,jolpica-f1,ics,thesportsdb`. When `FOOTBALL_DATA_API_KEY` is not set, `football-data` is gracefully skipped; when no custom `.ics` feeds are configured, `ics` is skipped; and queries automatically fall back to `openfootball` (for its 5 football leagues), `jolpica-f1` (for Formula 1), and `thesportsdb`.
 
 > **Smart Team Search & Caching:** Team queries normalize accents and resolve common nicknames/aliases (`Barça`, `Atleti`, `Inter`, `PSG`, `Man Utd`, `Juve`, `Bayern`, `BVB`, `Spurs`, etc.). With `football-data`, `search_teams` searches across 10 free-tier leagues (`PD`, `CL`, `PL`, `SA`, `BL1` primary; `FL1`, `DED`, `PPL`, `ELC`, `BSA` secondary) using an in-memory competition-teams cache (6-hour TTL) to minimize upstream API requests.
 
 > **Custom ICS Feeds (`ics`):** Add any public `http://` or `https://` iCalendar (`.ics`) feed via `SPORTS_MCP_ICS_FEEDS` or `providers.ics.feeds` to query unsupported or local competitions — such as futsal, padel, youth leagues, or lower divisions — with zero scraping.
 
-> **Provider Coverage Note:** Jolpica-F1 provides full-season Formula 1 race schedules and Drivers & Constructors Championship standings without an API key. TheSportsDB's free public test key (`"123"`) only returns limited upcoming events per team or league; adding a free `FOOTBALL_DATA_API_KEY` (**BYOK**) unlocks full-season fixtures, league standings tables, and exact `TIMED` vs. `SCHEDULED` kickoff confirmation tracking for supported football competitions.
+> **Provider Coverage Note:** `OpenFootball` provides keyless full-season football fixtures and results for `PL`, `PD`, `BL1`, `SA`, and `FL1` (marking unplayed dates as `provisional`). `Jolpica-F1` provides full-season Formula 1 race schedules and Drivers & Constructors Championship standings without an API key, and `get_motorsport_weekend` complements it with **OpenF1** session calendars. TheSportsDB's free public test key (`"123"`) only returns limited upcoming events per team or league; adding a free `FOOTBALL_DATA_API_KEY` (**BYOK**) unlocks full-season fixtures, league standings tables, and exact `TIMED` vs. `SCHEDULED` kickoff confirmation tracking for supported football competitions.
 
 ---
 
@@ -127,7 +128,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
@@ -147,7 +148,7 @@ npm install
 npm run build
 ```
 
-Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.5.1.tgz" sports-schedule-mcp tools`.
+Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.6.0.tgz" sports-schedule-mcp tools`.
 
 ---
 
@@ -260,10 +261,11 @@ Configuration precedence follows: **CLI flags > environment variables > JSON con
 | `SPORTS_MCP_PORT` | `3000` | Bind port in HTTP mode (`1`–`65535`). |
 | `SPORTS_MCP_HTTP_PATH` | `/mcp` | MCP endpoint path in HTTP mode (must start with `/`). |
 | `SPORTS_MCP_AUTH_TOKEN` | *(empty)* | Optional Bearer token protecting the HTTP MCP endpoint (`GET /health` remains public). |
+| `SPORTS_MCP_ALLOWED_ORIGIN` | *(empty)* | Optional exact HTTP(S) browser origin allowed for HTTP requests carrying an `Origin` header (no path or trailing slash). |
 | `SPORTS_MCP_TIMEZONE` | `Europe/Madrid` | Default IANA timezone for human-readable kickoff formatting. |
 | `SPORTS_MCP_CACHE_TTL_SCHEDULES` | `900` | Cache TTL in seconds for schedules/events (minimum `10`). |
 | `SPORTS_MCP_CACHE_TTL_METADATA` | `21600` | Cache TTL in seconds for competitions and team metadata (minimum `60`). |
-| `SPORTS_MCP_PROVIDERS` | `football-data,jolpica-f1,ics,thesportsdb` | Comma-separated provider priority order. |
+| `SPORTS_MCP_PROVIDERS` | `football-data,openfootball,jolpica-f1,ics,thesportsdb` | Comma-separated provider priority order. |
 | `FOOTBALL_DATA_API_KEY` | *(empty)* | Optional Football-Data.org API key (**BYOK**). Never commit real keys to public repositories. |
 | `THESPORTSDB_API_KEY` | `123` | Optional TheSportsDB API key (defaults to public test key `"123"`). |
 | `JOLPICA_F1_BASE_URL` | `https://api.jolpi.ca/ergast/f1` | Optional Jolpica-F1 API base URL (open-source Ergast successor; no API key required). |
@@ -303,7 +305,7 @@ Validated at startup via `AppConfigSchema` in `src/config.ts`:
     "maxEntries": 1000
   },
   "providers": {
-    "priority": ["football-data", "jolpica-f1", "ics", "thesportsdb"],
+    "priority": ["football-data", "openfootball", "jolpica-f1", "ics", "thesportsdb"],
     "footballData": {
       "baseUrl": "https://api.football-data.org/v4"
     },
@@ -335,7 +337,7 @@ Validated at startup via `AppConfigSchema` in `src/config.ts`:
 
 ## MCP Tools Reference
 
-All 7 tools expose official MCP safety annotations for read-only external queries:
+All 9 tools expose official MCP safety annotations for read-only external queries:
 
 - `readOnlyHint: true`
 - `destructiveHint: false`
@@ -347,10 +349,12 @@ All 7 tools expose official MCP safety annotations for read-only external querie
 | `list_competitions` | List available sports competitions and leagues from configured providers. | `sport` (`"football" \| "basketball" \| "f1" \| "motogp" \| "tennis" \| "cycling" \| "handball" \| "american_football" \| "ice_hockey" \| "fighting" \| "golf" \| "cricket" \| "baseball" \| "rugby"`, optional, default `"football"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `search_teams` | Search teams by name to resolve namespaced `team_id` values for schedule queries. | `query` (`string`, required, min 2 characters); `sport` (optional, default `"football"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_team_schedule` | Get upcoming or recent matches for a team, explicitly distinguishing `[CONFIRMED]` from `[PROVISIONAL]` kickoff times. | `team_id` (`string`, optional, e.g. `"football-data:86"` or `"thesportsdb:133738"`); `team_name` (`string`, optional — either `team_id` or `team_name` is required); `sport` (optional, default `"football"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`50`, optional, default `15`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
-| `get_competition_schedule` | Get fixtures for a competition or league, highlighting `[CONFIRMED]` vs. `[PROVISIONAL]` kickoff times. | `competition_id` (`string`, required, e.g. `"football-data:PD"` or `"thesportsdb:4335"`); `sport` (optional, default `"football"`); `round` (`string`, optional, e.g. `"31"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`100`, optional, default `20`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+| `get_competition_schedule` | Get fixtures for a competition or league, highlighting `[CONFIRMED]` vs. `[PROVISIONAL]` kickoff times. | `competition_id` (`string`, required, e.g. `"football-data:PD"`, `"openfootball:PD"`, or `"thesportsdb:4335"`); `sport` (optional, default `"football"`); `round` (`string`, optional, e.g. `"31"`); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`100`, optional, default `20`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_event_details` | Get detailed kickoff confirmation status, local/UTC time, venue, score, and broadcasts for a specific event. | `event_id` (`string`, required, e.g. `"football-data:497410"` or `"thesportsdb:2051234"`); `timezone` (IANA, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_competition_standings` | Get league or competition standings table(s) including points, goal difference, and recent form. | `competition_id` (`string`, required, e.g. `"football-data:PD"` or `"thesportsdb:4335"`); `sport` (optional, default `"football"`); `season` (`string`, optional, e.g. `"2025"` or `"2025-2026"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `export_schedule_ics` | Export a team or competition schedule as an RFC 5545 iCalendar (`.ics`) block and 1-click Google Calendar links, marking `[PROVISIONAL]` fixtures clearly. | `team_id` (`string`, optional); `team_name` (`string`, optional); `competition_id` (`string`, optional — at least one of `team_id`, `team_name`, or `competition_id` is required); `sport` (optional, default `"football"`); `round` (`string`, optional); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`50`, optional, default `10`); `timezone` (IANA, optional); `calendar_name` (`string`, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+| `get_sports_briefing` | Combine team and competition schedules for a day, weekend, or custom date range, and estimate viewing overlaps for confirmed and live events. | `team_names` (`string[]`, optional, max 10, default `[]`); `competition_ids` (`string[]`, optional, max 10, default `[]` — at least one team or competition is required); `sport` (optional, default `"football"`); `period` (`"day" \| "weekend" \| "custom"`, optional, default `"day"`); `date` (`YYYY-MM-DD`, optional anchor date for `day`/`weekend`); `from_date` (`YYYY-MM-DD`, optional, required for `custom`); `to_date` (`YYYY-MM-DD`, optional, required for `custom`); `timezone` (IANA, optional); `limit` (`1`–`100`, optional, default `50`); `duration_minutes` (`30`–`300`, optional, default `120`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+| `get_motorsport_weekend` | Find the next Formula 1 race weekend or a specific round, merging Jolpica-F1 and OpenF1 session calendars (practice, qualifying, sprint, and race) when available. | `date` (`YYYY-MM-DD`, optional — first local race date to consider, defaults to today); `round` (`1`–`40`, optional — exact F1 round in the year of `date`, overriding the `date` filter); `timezone` (IANA, optional, default `"Europe/Madrid"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 
 ### Match Lifecycle Milestones, Period Scores & Lineups
 
@@ -399,7 +403,9 @@ Recommended steps:
 
 ## Data Attribution & Legal Notes
 
+- **OpenFootball**: Season football schedules and match results from the CC0 public-domain [openfootball/football.json](https://github.com/openfootball/football.json) dataset (`"OpenFootball CC0 football data (https://github.com/openfootball/football.json)"`), requiring no API key. Unplayed dates without verified kickoffs are explicitly marked `provisional`.
 - **Jolpica-F1**: Formula 1 race schedule and championship standings data from this adapter is sourced from the open-source [Jolpica-F1](https://api.jolpi.ca/ergast/f1) API (the community-maintained successor to the Ergast F1 API), requiring no API key and providing attribution in every MCP response.
+- **OpenF1**: Open-access Formula 1 session calendar data from [OpenF1](https://openf1.org) (`https://api.openf1.org/v1/sessions`), used alongside Jolpica-F1 in `get_motorsport_weekend` with no API key required.
 - **TheSportsDB**: Data from this adapter is sourced from the [TheSportsDB](https://www.thesportsdb.com) API (`"Sports data provided by TheSportsDB (https://www.thesportsdb.com)"`), with attribution included in every MCP response. The public test key `"123"` is intended for testing and development; consult TheSportsDB's terms and tiers for production or commercial usage.
 - **Football-Data.org (BYOK Policy)**: `sports-schedule-mcp` does not bundle or distribute [Football-Data.org](https://www.football-data.org) API keys. Users and operators must supply their own key via `FOOTBALL_DATA_API_KEY` (**Bring Your Own Key**) and comply with Football-Data.org's rate limits and terms of service (`"Football data provided by the Football-Data.org API (https://www.football-data.org)"`).
 - **Competition Tier Coverage**: On free setups without a paid Football-Data.org plan, UEFA Europa League (`EL`/`4481`) and UEFA Conference League (`ECL`/`5071`) are covered via TheSportsDB (whereas Football-Data.org's free tier covers competitions such as Serie A, LaLiga, UEFA Champions League, Premier League, and Bundesliga, with EL/ECL requiring a paid Football-Data.org tier).

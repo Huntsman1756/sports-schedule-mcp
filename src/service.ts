@@ -823,7 +823,7 @@ export class SportsScheduleService {
     return value;
   }
 
-  private resolveTimezone(timezone?: string): string {
+  resolveTimezone(timezone?: string): string {
     const trimmed = timezone?.trim();
     return trimmed && trimmed.length > 0 ? trimmed : this.config.defaultTimezone;
   }

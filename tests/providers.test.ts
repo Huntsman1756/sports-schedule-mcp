@@ -11,6 +11,7 @@ import {
   TheSportsDBAdapter,
 } from "../src/providers/thesportsdb.js";
 import { JolpicaF1Adapter } from "../src/providers/jolpica-f1.js";
+import { OpenFootballAdapter } from "../src/providers/openfootball.js";
 
 function jsonResponse(
   body: unknown,
@@ -26,6 +27,54 @@ function jsonResponse(
     },
   });
 }
+
+describe("OpenFootballAdapter", () => {
+  const body = { name: "Premier League", matches: [
+    { round: "Matchday 1", date: "2026-08-08", team1: "Arsenal", team2: "Chelsea" },
+    { round: "Matchday 2", date: "2026-08-15", team1: "Chelsea", team2: "Arsenal", score: { ft: [2, 1] } },
+    { round: "Matchday 3", date: "2026-08-22", team1: "Brighton", team2: "Arsenal" },
+  ] };
+  it("maps season fixtures without inventing confirmed kickoff times", async () => {
+    const adapter = new OpenFootballAdapter({ fetchFn: async () => jsonResponse(body) });
+    const result = await adapter.getCompetitionSchedule("openfootball:PL");
+    assert.equal(result.data.length, 3);
+    assert.equal(result.data[0]?.scheduleStatus, "provisional");
+    assert.equal(result.data[0]?.startTimeUtc, null);
+    assert.equal(result.data[1]?.scheduleStatus, "finished");
+    assert.deepEqual(result.data[1]?.score, { home: 2, away: 1 });
+    assert.equal((await adapter.getCompetitionSchedule("PL", { round: "1" })).data.length, 1);
+  });
+
+  it("searches teams in cached season downloads and applies team limit after filtering", async () => {
+    let calls = 0;
+    const adapter = new OpenFootballAdapter({ fetchFn: async () => { calls++; return jsonResponse(body); } });
+    const teams = await adapter.searchTeams("arsenal");
+    assert.ok(teams.data.some(t => t.name === "Arsenal" && t.id.startsWith("openfootball:team:")));
+    const schedule = await adapter.getTeamSchedule("openfootball:team:arsenal", { limit: 1 });
+    assert.equal((await adapter.getTeamSchedule("team:arsenal", { limit: 1 })).data.length, 1);
+    assert.equal(schedule.data.length, 1);
+    assert.equal(schedule.data[0]?.homeTeam.name, "Arsenal");
+    assert.equal(calls, 5);
+  });
+
+  it("handles malformed IDs and loads the season appropriate to requested dates", async () => {
+    const urls: string[] = [];
+    const adapter = new OpenFootballAdapter({ fetchFn: async (input) => { urls.push(String(input)); return jsonResponse(body); } });
+    assert.equal((await adapter.getCompetitionSchedule("openfootball:PL:bad")).data.length, 0);
+    assert.equal((await adapter.getTeamSchedule("openfootball:team:%E0%A4%A")).data.length, 0);
+    const result = await adapter.getCompetitionSchedule("PL", { fromDate: "2027-07-01", toDate: "2028-06-30" });
+    assert.equal(result.data.length, 0);
+    assert.ok(urls.some(url => url.includes("/2027-28/en.1.json")));
+  });
+
+  it("resolves event details from namespaced IDs", async () => {
+    const adapter = new OpenFootballAdapter({ fetchFn: async () => jsonResponse(body) });
+    const event = await adapter.getEventDetails("openfootball:PL:2026-27:1");
+    assert.ok((await adapter.getEventDetails("PL:2026-27:1")).data);
+    assert.equal(event.data?.homeTeam.name, "Arsenal");
+    assert.equal((await adapter.getEventDetails("nonsense")).data, null);
+  });
+});
 
 describe("classifyFootballDataStatus", () => {
   it("maps TIMED, SCHEDULED, POSTPONED, and FINISHED accurately", () => {

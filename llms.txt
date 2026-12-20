@@ -1,9 +1,13 @@
 # Sports Schedule MCP
 
-> Find fixtures, standings and results across 14 sports. Check whether kickoff times are confirmed before exporting events to a calendar.
+> Find fixtures, standings and results across 14 sports via 9 read-only MCP tools. Check whether kickoff times are confirmed before exporting events to a calendar.
 
 Run directly via npm: `npx -y sports-schedule-mcp` (MCP `stdio`) or `npx -y sports-schedule-mcp tools` (CLI).
+
+Keyless open providers work out of the box (`openfootball` for 5 football leagues, `jolpica-f1` and `openf1` via `get_motorsport_weekend` for F1, `thesportsdb` test key, plus optional `ics` feeds and BYOK `football-data`).
 
 - [Setup and tool reference](README.md)
 - [Agent instructions](SKILL.md)
 - [Automation examples](examples/automations.md)
+
+Use `get_sports_briefing` for multiple teams or competitions and treat overlaps as estimates. Use `get_motorsport_weekend` for Formula 1 weekend sessions (Jolpica-F1 + OpenF1). OpenFootball dates without verified kickoffs are provisional.
