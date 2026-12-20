@@ -10,6 +10,7 @@ import {
   classifyTheSportsDbStatus,
   TheSportsDBAdapter,
 } from "../src/providers/thesportsdb.js";
+import { JolpicaF1Adapter } from "../src/providers/jolpica-f1.js";
 
 function jsonResponse(
   body: unknown,
@@ -470,6 +471,11 @@ describe("TheSportsDBAdapter", () => {
         (c) => c.id === "thesportsdb:4332" && c.code === "SA",
       ),
     );
+    assert.ok(
+      footballRes.data.some(
+        (c) => c.id === "thesportsdb:5106" && c.code === "LIGAF",
+      ),
+    );
 
     const basketballRes = await adapter.listCompetitions("basketball");
     assert.ok(basketballRes.data.every((c) => c.sport === "basketball"));
@@ -497,6 +503,75 @@ describe("TheSportsDBAdapter", () => {
     assert.ok(
       tennisRes.data.some(
         (c) => c.id === "thesportsdb:4517" && c.code === "WTA",
+      ),
+    );
+
+    const cyclingRes = await adapter.listCompetitions("cycling");
+    assert.ok(cyclingRes.data.every((c) => c.sport === "cycling"));
+    assert.ok(
+      cyclingRes.data.some(
+        (c) => c.id === "thesportsdb:4465" && c.code === "UCI",
+      ),
+    );
+
+    const handballRes = await adapter.listCompetitions("handball");
+    assert.ok(handballRes.data.every((c) => c.sport === "handball"));
+    assert.ok(
+      handballRes.data.some(
+        (c) => c.id === "thesportsdb:4534" && c.code === "ASOBAL",
+      ),
+    );
+    assert.ok(
+      handballRes.data.some(
+        (c) => c.id === "thesportsdb:4980" && c.code === "EHFCL",
+      ),
+    );
+
+    const americanFootballRes =
+      await adapter.listCompetitions("american_football");
+    assert.ok(
+      americanFootballRes.data.every((c) => c.sport === "american_football"),
+    );
+    assert.ok(
+      americanFootballRes.data.some(
+        (c) => c.id === "thesportsdb:4391" && c.code === "NFL",
+      ),
+    );
+
+    const iceHockeyRes = await adapter.listCompetitions("ice_hockey");
+    assert.ok(iceHockeyRes.data.every((c) => c.sport === "ice_hockey"));
+    assert.ok(
+      iceHockeyRes.data.some(
+        (c) => c.id === "thesportsdb:4380" && c.code === "NHL",
+      ),
+    );
+
+    const fightingRes = await adapter.listCompetitions("fighting");
+    assert.ok(fightingRes.data.every((c) => c.sport === "fighting"));
+    assert.ok(
+      fightingRes.data.some(
+        (c) => c.id === "thesportsdb:4443" && c.code === "UFC",
+      ),
+    );
+    assert.ok(
+      fightingRes.data.some(
+        (c) => c.id === "thesportsdb:4445" && c.code === "BOXING",
+      ),
+    );
+
+    const golfRes = await adapter.listCompetitions("golf");
+    assert.ok(golfRes.data.every((c) => c.sport === "golf"));
+    assert.ok(
+      golfRes.data.some(
+        (c) => c.id === "thesportsdb:4425" && c.code === "PGA",
+      ),
+    );
+
+    const cricketRes = await adapter.listCompetitions("cricket");
+    assert.ok(cricketRes.data.every((c) => c.sport === "cricket"));
+    assert.ok(
+      cricketRes.data.some(
+        (c) => c.id === "thesportsdb:4460" && c.code === "IPL",
       ),
     );
   });
@@ -830,6 +905,341 @@ describe("TheSportsDBAdapter", () => {
       goalsAgainst: 2680,
       goalDifference: 270,
       points: 54,
+    });
+  });
+});
+
+describe("JolpicaF1Adapter", () => {
+  it("reports isConfigured() === true and lists F1 competition only for f1 sport", async () => {
+    const adapter = new JolpicaF1Adapter();
+    assert.equal(adapter.isConfigured(), true);
+
+    const f1Res = await adapter.listCompetitions("f1");
+    assert.deepEqual(f1Res.data, [
+      {
+        id: "jolpica-f1:F1",
+        code: "F1",
+        name: "Formula 1 World Championship",
+        sport: "f1",
+        country: "World",
+        provider: "jolpica-f1",
+      },
+    ]);
+
+    const footballRes = await adapter.listCompetitions("football");
+    assert.deepEqual(footballRes.data, []);
+  });
+
+  it("searchTeams filters constructors from /current/constructors.json", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new JolpicaF1Adapter({
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        return jsonResponse({
+          MRData: {
+            ConstructorTable: {
+              season: "2026",
+              Constructors: [
+                {
+                  constructorId: "ferrari",
+                  name: "Ferrari",
+                  nationality: "Italian",
+                },
+                {
+                  constructorId: "mclaren",
+                  name: "McLaren",
+                  nationality: "British",
+                },
+                {
+                  constructorId: "red_bull",
+                  name: "Red Bull",
+                  nationality: "Austrian",
+                },
+              ],
+            },
+          },
+        });
+      },
+    });
+
+    const result = await adapter.searchTeams("Ferrari", "f1");
+    assert.equal(requestedUrls.length, 1);
+    assert.equal(
+      requestedUrls[0],
+      "https://api.jolpi.ca/ergast/f1/current/constructors.json",
+    );
+    assert.deepEqual(result.data, [
+      {
+        id: "jolpica-f1:ferrari",
+        name: "Ferrari",
+        sport: "f1",
+        country: "Italian",
+        provider: "jolpica-f1",
+      },
+    ]);
+  });
+
+  it("getCompetitionSchedule maps confirmed and provisional races", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new JolpicaF1Adapter({
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        return jsonResponse({
+          MRData: {
+            RaceTable: {
+              season: "2026",
+              Races: [
+                {
+                  season: "2026",
+                  round: "1",
+                  raceName: "Australian Grand Prix",
+                  Circuit: {
+                    circuitId: "albert_park",
+                    circuitName: "Albert Park Grand Prix Circuit",
+                    Location: {
+                      locality: "Melbourne",
+                      country: "Australia",
+                    },
+                  },
+                  date: "2026-03-08",
+                  time: "04:00:00Z",
+                },
+                {
+                  season: "2026",
+                  round: "2",
+                  raceName: "Chinese Grand Prix",
+                  Circuit: {
+                    circuitId: "shanghai",
+                    circuitName: "Shanghai International Circuit",
+                    Location: {
+                      locality: "Shanghai",
+                      country: "China",
+                    },
+                  },
+                  date: "2026-03-15",
+                },
+              ],
+            },
+          },
+        });
+      },
+    });
+
+    const result = await adapter.getCompetitionSchedule("F1");
+    assert.equal(requestedUrls.length, 1);
+    assert.equal(
+      requestedUrls[0],
+      "https://api.jolpi.ca/ergast/f1/current.json",
+    );
+    assert.equal(result.data.length, 2);
+
+    const [confirmed, provisional] = result.data;
+    assert.equal(confirmed.id, "jolpica-f1:2026-1");
+    assert.equal(confirmed.sport, "f1");
+    assert.equal(confirmed.scheduleStatus, "confirmed");
+    assert.equal(confirmed.startTimeUtc, "2026-03-08T04:00:00Z");
+    assert.equal(confirmed.date, "2026-03-08");
+    assert.equal(
+      confirmed.venue,
+      "Albert Park Grand Prix Circuit, Melbourne, Australia",
+    );
+    assert.equal(confirmed.round, "Round 1");
+    assert.equal(confirmed.homeTeam.name, "Australian Grand Prix");
+
+    assert.equal(provisional.id, "jolpica-f1:2026-2");
+    assert.equal(provisional.sport, "f1");
+    assert.equal(provisional.scheduleStatus, "provisional");
+    assert.equal(provisional.startTimeUtc, null);
+    assert.equal(provisional.date, "2026-03-15");
+    assert.equal(
+      provisional.venue,
+      "Shanghai International Circuit, Shanghai, China",
+    );
+  });
+
+  it("getEventDetails fetches /2026/1.json and returns null on 404", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new JolpicaF1Adapter({
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        if (url.endsWith("/2026/99.json")) {
+          return jsonResponse({ message: "Not found" }, { status: 404 });
+        }
+        return jsonResponse({
+          MRData: {
+            RaceTable: {
+              season: "2026",
+              round: "1",
+              Races: [
+                {
+                  season: "2026",
+                  round: "1",
+                  raceName: "Australian Grand Prix",
+                  Circuit: {
+                    circuitId: "albert_park",
+                    circuitName: "Albert Park Grand Prix Circuit",
+                    Location: {
+                      locality: "Melbourne",
+                      country: "Australia",
+                    },
+                  },
+                  date: "2026-03-08",
+                  time: "04:00:00Z",
+                },
+              ],
+            },
+          },
+        });
+      },
+    });
+
+    const found = await adapter.getEventDetails("jolpica-f1:2026-1");
+    assert.equal(requestedUrls[0], "https://api.jolpi.ca/ergast/f1/2026/1.json");
+    assert.ok(found.data);
+    assert.equal(found.data.id, "jolpica-f1:2026-1");
+    assert.equal(found.data.homeTeam.name, "Australian Grand Prix");
+    assert.equal(found.data.scheduleStatus, "confirmed");
+    assert.equal(found.data.startTimeUtc, "2026-03-08T04:00:00Z");
+
+    const notFound = await adapter.getEventDetails("jolpica-f1:2026-99");
+    assert.equal(
+      requestedUrls[1],
+      "https://api.jolpi.ca/ergast/f1/2026/99.json",
+    );
+    assert.equal(notFound.data, null);
+  });
+
+  it("getCompetitionStandings fetches driverStandings and constructorStandings in parallel and maps both tables", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new JolpicaF1Adapter({
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requestedUrls.push(url);
+        if (url.endsWith("/current/driverStandings.json")) {
+          return jsonResponse({
+            MRData: {
+              StandingsTable: {
+                season: "2026",
+                StandingsLists: [
+                  {
+                    season: "2026",
+                    round: "5",
+                    DriverStandings: [
+                      {
+                        position: "1",
+                        points: "110",
+                        wins: "3",
+                        Driver: {
+                          driverId: "leclerc",
+                          code: "LEC",
+                          givenName: "Charles",
+                          familyName: "Leclerc",
+                        },
+                        Constructors: [
+                          {
+                            constructorId: "ferrari",
+                            name: "Ferrari",
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (url.endsWith("/current/constructorStandings.json")) {
+          return jsonResponse({
+            MRData: {
+              StandingsTable: {
+                season: "2026",
+                StandingsLists: [
+                  {
+                    season: "2026",
+                    round: "5",
+                    ConstructorStandings: [
+                      {
+                        position: "1",
+                        points: "195",
+                        wins: "4",
+                        Constructor: {
+                          constructorId: "ferrari",
+                          name: "Ferrari",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+        return jsonResponse({}, { status: 404 });
+      },
+    });
+
+    const result = await adapter.getCompetitionStandings("F1");
+    assert.equal(requestedUrls.length, 2);
+    assert.ok(
+      requestedUrls.includes(
+        "https://api.jolpi.ca/ergast/f1/current/driverStandings.json",
+      ),
+    );
+    assert.ok(
+      requestedUrls.includes(
+        "https://api.jolpi.ca/ergast/f1/current/constructorStandings.json",
+      ),
+    );
+
+    assert.ok(result.data);
+    assert.deepEqual(result.data.competition, {
+      id: "jolpica-f1:F1",
+      code: "F1",
+      name: "Formula 1 World Championship",
+    });
+    assert.equal(result.data.season, "2026");
+    assert.equal(result.data.tables.length, 2);
+
+    const [driversTable, constructorsTable] = result.data.tables;
+    assert.equal(driversTable.type, "DRIVERS");
+    assert.equal(driversTable.stage, "Drivers Championship");
+    assert.deepEqual(driversTable.rows[0], {
+      position: 1,
+      team: {
+        id: "jolpica-f1:leclerc",
+        name: "Charles Leclerc (Ferrari)",
+        tla: "LEC",
+      },
+      played: 0,
+      won: 3,
+      drawn: 0,
+      lost: 0,
+      goalsFor: 0,
+      goalsAgainst: 0,
+      goalDifference: 0,
+      points: 110,
+    });
+
+    assert.equal(constructorsTable.type, "CONSTRUCTORS");
+    assert.equal(constructorsTable.stage, "Constructors Championship");
+    assert.deepEqual(constructorsTable.rows[0], {
+      position: 1,
+      team: {
+        id: "jolpica-f1:ferrari",
+        name: "Ferrari",
+      },
+      played: 0,
+      won: 4,
+      drawn: 0,
+      lost: 0,
+      goalsFor: 0,
+      goalsAgainst: 0,
+      goalDifference: 0,
+      points: 195,
     });
   });
 });

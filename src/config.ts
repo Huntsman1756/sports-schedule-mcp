@@ -31,12 +31,17 @@ const TheSportsDbConfigSchema = z.object({
     .default("https://www.thesportsdb.com/api/v1/json"),
 });
 
+const JolpicaF1ConfigSchema = z.object({
+  baseUrl: z.string().url().default("https://api.jolpi.ca/ergast/f1"),
+});
+
 const ProvidersConfigSchema = z.object({
   priority: z
     .array(z.string().min(1))
     .min(1)
-    .default(["football-data", "thesportsdb"]),
+    .default(["football-data", "jolpica-f1", "thesportsdb"]),
   footballData: FootballDataConfigSchema.prefault({}),
+  jolpicaF1: JolpicaF1ConfigSchema.prefault({}),
   theSportsDb: TheSportsDbConfigSchema.prefault({}),
 });
 
@@ -127,6 +132,11 @@ export function loadConfig(
     fileProviders.theSportsDb !== null
       ? (fileProviders.theSportsDb as Record<string, unknown>)
       : {};
+  const fileJolpicaF1 =
+    typeof fileProviders.jolpicaF1 === "object" &&
+    fileProviders.jolpicaF1 !== null
+      ? (fileProviders.jolpicaF1 as Record<string, unknown>)
+      : {};
 
   const merged = {
     ...fileConfig,
@@ -160,6 +170,12 @@ export function loadConfig(
         ...fileFootballData,
         ...stripUndefined({
           apiKey: parseOptionalString(env.FOOTBALL_DATA_API_KEY),
+        }),
+      },
+      jolpicaF1: {
+        ...fileJolpicaF1,
+        ...stripUndefined({
+          baseUrl: parseOptionalString(env.JOLPICA_F1_BASE_URL),
         }),
       },
       theSportsDb: {

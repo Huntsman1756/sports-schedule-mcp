@@ -1,4 +1,5 @@
 import {
+  SUPPORTED_SPORTS,
   type BroadcastInfo,
   type Competition,
   type CompetitionStandings,
@@ -22,7 +23,7 @@ const PROVIDER_ATTRIBUTION =
   "Sports data provided by TheSportsDB (https://www.thesportsdb.com)";
 const REQUEST_TIMEOUT_MS = 10_000;
 const USER_AGENT =
-  "sports-schedule-mcp/0.1.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
+  "sports-schedule-mcp/0.3.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
 
 const SPORT_TO_THESPORTSDB: Record<Sport, string> = {
   football: "Soccer",
@@ -30,6 +31,13 @@ const SPORT_TO_THESPORTSDB: Record<Sport, string> = {
   f1: "Motorsport",
   motogp: "Motorsport",
   tennis: "Tennis",
+  cycling: "Cycling",
+  handball: "Handball",
+  american_football: "American Football",
+  ice_hockey: "Ice Hockey",
+  fighting: "Fighting",
+  golf: "Golf",
+  cricket: "Cricket",
   baseball: "Baseball",
   rugby: "Rugby",
 };
@@ -40,6 +48,13 @@ const THESPORTSDB_TO_SPORT: Record<string, Sport> = {
   basketball: "basketball",
   motorsport: "f1",
   tennis: "tennis",
+  cycling: "cycling",
+  handball: "handball",
+  "american football": "american_football",
+  "ice hockey": "ice_hockey",
+  fighting: "fighting",
+  golf: "golf",
+  cricket: "cricket",
   baseball: "baseball",
   rugby: "rugby",
 };
@@ -110,6 +125,13 @@ const CURATED_COMPETITIONS: readonly CuratedCompetitionEntry[] = [
     country: "Germany",
   },
   {
+    rawId: "5106",
+    code: "LIGAF",
+    name: "Spanish Liga F",
+    sport: "football",
+    country: "Spain",
+  },
+  {
     rawId: "4387",
     code: "NBA",
     name: "NBA",
@@ -157,6 +179,69 @@ const CURATED_COMPETITIONS: readonly CuratedCompetitionEntry[] = [
     name: "WTA Tour",
     sport: "tennis",
     country: "World",
+  },
+  {
+    rawId: "4465",
+    code: "UCI",
+    name: "UCI World Tour",
+    sport: "cycling",
+    country: "World",
+  },
+  {
+    rawId: "4534",
+    code: "ASOBAL",
+    name: "Spanish Liga ASOBAL",
+    sport: "handball",
+    country: "Spain",
+  },
+  {
+    rawId: "4980",
+    code: "EHFCL",
+    name: "EHF Champions League",
+    sport: "handball",
+    country: "Europe",
+  },
+  {
+    rawId: "4391",
+    code: "NFL",
+    name: "NFL",
+    sport: "american_football",
+    country: "USA",
+  },
+  {
+    rawId: "4380",
+    code: "NHL",
+    name: "NHL",
+    sport: "ice_hockey",
+    country: "USA/Canada",
+  },
+  {
+    rawId: "4443",
+    code: "UFC",
+    name: "UFC",
+    sport: "fighting",
+    country: "World",
+  },
+  {
+    rawId: "4445",
+    code: "BOXING",
+    name: "Boxing",
+    sport: "fighting",
+    country: "World",
+  },
+  {
+    rawId: "4425",
+    code: "PGA",
+    name: "PGA Tour",
+    sport: "golf",
+    country: "USA",
+  },
+  {
+    rawId: "4460",
+    code: "IPL",
+    name: "Indian Premier League",
+    sport: "cricket",
+    country: "India",
   },
   {
     rawId: "4424",
@@ -483,15 +568,7 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
   readonly id = PROVIDER_ID;
   readonly displayName = PROVIDER_DISPLAY_NAME;
   readonly attribution = PROVIDER_ATTRIBUTION;
-  readonly supportedSports = [
-    "football",
-    "basketball",
-    "f1",
-    "motogp",
-    "tennis",
-    "baseball",
-    "rugby",
-  ] as const;
+  readonly supportedSports = SUPPORTED_SPORTS;
 
   private readonly apiKey: string;
   private readonly baseUrl: string;
