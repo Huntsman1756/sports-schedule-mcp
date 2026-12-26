@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Huntsman1756/sports-schedule-mcp",
+  "title": "Sports Schedule",
+  "description": "Sports fixtures, results and standings, showing whether each kickoff time is confirmed.",
+  "repository": {
+    "url": "https://github.com/Huntsman1756/sports-schedule-mcp",
+    "source": "github"
+  },
+  "version": "0.8.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "sports-schedule-mcp",
+      "version": "0.8.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SPORTS_MCP_TIMEZONE",
+          "description": "IANA time zone for kickoff times.",
+          "default": "Europe/Madrid"
+        },
+        {
+          "name": "FOOTBALL_DATA_API_KEY",
+          "description": "Optional football-data.org key for more confirmed football kickoffs.",
+          "isSecret": true
+        },
+        {
+          "name": "SPORTS_MCP_HISTORY_FILE",
+          "description": "Optional file for detected kickoff changes. Nothing is stored when empty."
+        }
+      ]
+    }
+  ]
+}
