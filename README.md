@@ -128,7 +128,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
@@ -148,7 +148,7 @@ npm install
 npm run build
 ```
 
-Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.6.0.tgz" sports-schedule-mcp tools`.
+Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.7.0.tgz" sports-schedule-mcp tools`.
 
 ---
 

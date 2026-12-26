@@ -16,7 +16,7 @@ const PROVIDER_ID = "ics";
 const PROVIDER_DISPLAY_NAME = "Custom ICS Feeds";
 const PROVIDER_ATTRIBUTION =
   "Schedule data provided by configured public iCalendar (.ics) feeds";
-const USER_AGENT = "sports-schedule-mcp/0.6.0";
+const USER_AGENT = "sports-schedule-mcp/0.7.0";
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_ICS_BYTES = 5 * 1024 * 1024; // 5 MiB
 
