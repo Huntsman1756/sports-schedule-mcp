@@ -4,6 +4,15 @@ All notable changes to `sports-schedule-mcp` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-26
+
+### Added
+- **Kickoff change history**: Set `SPORTS_MCP_HISTORY_FILE` (or `history.file`) to record detected schedule changes. Schedules and event details then include `scheduleChanges`. Nothing is stored by default.
+- Fixtures confirmed through a second provider now say when OpenFootball still lists an outdated date.
+
+### Fixed
+- OpenFootball's `fetchedAt` is now the time of the download instead of the time of the query.
+
 ## [0.7.0] - 2026-12-26
 
 ### Changed

@@ -21,7 +21,7 @@ import type {
 const DEFAULT_BASE_URL = "https://api.football-data.org/v4";
 const REQUEST_TIMEOUT_MS = 10_000;
 const USER_AGENT =
-  "sports-schedule-mcp/0.7.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
+  "sports-schedule-mcp/0.8.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
 const PRIMARY_SEARCH_COMPETITION_CODES = ["PD", "CL", "PL", "SA", "BL1"] as const;
 const SECONDARY_SEARCH_COMPETITION_CODES = [
   "FL1",

@@ -7,6 +7,7 @@ import {
 } from "./aliases.js";
 import { TtlCache } from "./cache.js";
 import type { AppConfig } from "./config.js";
+import { ScheduleHistory } from "./history.js";
 import type {
   Competition,
   CompetitionScheduleQuery,
@@ -359,6 +360,7 @@ export class SportsScheduleService {
   private readonly providers: SportsProviderAdapter[];
   private readonly config: AppConfig;
   private readonly cache: TtlCache;
+  private readonly history?: ScheduleHistory;
 
   constructor(
     providers: SportsProviderAdapter[],
@@ -368,6 +370,9 @@ export class SportsScheduleService {
     this.providers = providers;
     this.config = config;
     this.cache = cache ?? new TtlCache(config.cache.maxEntries);
+    if (config.history.file) {
+      this.history = new ScheduleHistory(config.history.file);
+    }
   }
 
   getConfiguredProviders(): Array<{
@@ -610,6 +615,10 @@ export class SportsScheduleService {
           providerOptions,
         );
         degraded ||= confirmed.warnings.length > 0;
+        const tracked = this.trackChanges(
+          [...(fetchResult.data ?? []), ...confirmed.events],
+          confirmed.events,
+        );
 
         const combinedSources = deduplicateSources([
           ...preSources,
@@ -621,10 +630,11 @@ export class SportsScheduleService {
             ...preWarnings,
             ...fetchResult.warnings,
             ...confirmed.warnings,
+            ...tracked.warnings,
             ...noUpcomingWarning(confirmed.events, upcomingFrom),
           ]),
         ];
-        const processed = processEvents(confirmed.events, {
+        const processed = processEvents(tracked.events, {
           fromDate: query.fromDate ?? upcomingFrom,
           toDate: query.toDate,
           confirmedOnly: query.confirmedOnly,
@@ -696,7 +706,9 @@ export class SportsScheduleService {
           (events) => events.length > 0,
         );
 
-        const processed = processEvents(fetchResult.data ?? [], {
+        const fetched = fetchResult.data ?? [];
+        const tracked = this.trackChanges(fetched, fetched);
+        const processed = processEvents(tracked.events, {
           fromDate: query.fromDate ?? upcomingFrom,
           toDate: query.toDate,
           confirmedOnly: query.confirmedOnly,
@@ -709,7 +721,8 @@ export class SportsScheduleService {
           sources: deduplicateSources(fetchResult.sources),
           warnings: [
             ...fetchResult.warnings,
-            ...noUpcomingWarning(fetchResult.data ?? [], upcomingFrom),
+            ...tracked.warnings,
+            ...noUpcomingWarning(fetched, upcomingFrom),
           ],
         };
       },
@@ -889,26 +902,52 @@ export class SportsScheduleService {
           (event) => event !== null,
         );
 
-        const event = fetchResult.data
+        const fetched = fetchResult.data ? [fetchResult.data] : [];
+        const tracked = this.trackChanges(fetched, fetched);
+        const [found] = tracked.events;
+        const event = found
           ? {
-              ...fetchResult.data,
+              ...found,
               timezone: effectiveTimezone,
-              localTime: formatLocalTime(
-                fetchResult.data.startTimeUtc,
-                effectiveTimezone,
-              ),
+              localTime: formatLocalTime(found.startTimeUtc, effectiveTimezone),
             }
           : null;
 
         return {
           event,
           sources: deduplicateSources(fetchResult.sources),
-          warnings: fetchResult.warnings,
+          warnings: [...fetchResult.warnings, ...tracked.warnings],
         };
       },
     );
 
     return value;
+  }
+
+  /** Records fetched schedules and adds known changes. A storage failure never fails the query. */
+  private trackChanges(
+    fetched: SportEvent[],
+    returned: SportEvent[],
+  ): { events: SportEvent[]; warnings: string[] } {
+    const { history } = this;
+    if (!history) {
+      return { events: returned, warnings: [] };
+    }
+    try {
+      history.record(fetched);
+    } catch (error) {
+      return {
+        events: returned,
+        warnings: [`Schedule history unavailable: ${getErrorMessage(error)}`],
+      };
+    }
+    return {
+      events: returned.map((event) => {
+        const scheduleChanges = history.changesFor(event);
+        return scheduleChanges.length > 0 ? { ...event, scheduleChanges } : event;
+      }),
+      warnings: [],
+    };
   }
 
   resolveTimezone(timezone?: string): string {
@@ -1009,16 +1048,27 @@ export class SportsScheduleService {
       return listed.date === other.date && (teamIsHome ? sameHome : sameAway);
     };
     return {
-      events: events.map((event) =>
-        needsKickoff(event)
-          ? (known.find(
-              (other) =>
-                other.scheduleStatus !== "provisional" &&
-                other.scheduleStatus !== "tbd" &&
-                isSameFixture(event, other),
-            ) ?? event)
-          : event,
-      ),
+      events: events.map((event) => {
+        if (!needsKickoff(event)) return event;
+        const match = known.find(
+          (other) =>
+            other.scheduleStatus !== "provisional" &&
+            other.scheduleStatus !== "tbd" &&
+            isSameFixture(event, other),
+        );
+        if (!match) return event;
+        return match.date === event.date
+          ? match
+          : {
+              ...match,
+              scheduleStatusReason: [
+                match.scheduleStatusReason,
+                `${event.source.provider} still lists this fixture on ${event.date}.`,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            };
+      }),
       sources,
       warnings,
     };

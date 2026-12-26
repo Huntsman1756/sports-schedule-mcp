@@ -289,6 +289,22 @@ describe("service kickoff resolution", () => {
     assert.deepEqual(await schedule(1, isoDate(3)), []);
   });
 
+  it("mentions the outdated date and reports when OpenFootball was downloaded", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const { service } = keylessService({ movedDays: 1 });
+    const query = { sport: "football" as const, fromDate: isoDate(0), toDate: isoDate(20) };
+    const downloadedAt = new Date().toISOString();
+    await service.getCompetitionSchedule({ competitionId: "openfootball:PL" });
+    t.mock.timers.tick(3_600_000);
+    const { events } = await service.getTeamSchedule({ ...query, teamName: "Arsenal" });
+    assert.ok(
+      events[0]?.scheduleStatusReason?.includes(
+        `openfootball still lists this fixture on ${isoDate(3)}`,
+      ),
+    );
+    assert.equal(events[1]?.source.fetchedAt, downloadedAt);
+  });
+
   it("searches TheSportsDB for Athletic Club under the name it uses", async () => {
     let requested = "";
     const adapter = new TheSportsDBAdapter({

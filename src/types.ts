@@ -110,6 +110,19 @@ export interface EventLineups {
   away?: TeamLineup;
 }
 
+export interface ScheduleState {
+  date: string | null;
+  startTimeUtc: string | null;
+  scheduleStatus: ScheduleStatus;
+}
+
+export interface ScheduleChange {
+  /** When this server first saw the new schedule, not when it was announced. */
+  detectedAt: string; // ISO-8601 UTC
+  from: ScheduleState;
+  to: ScheduleState;
+}
+
 export interface SportEvent {
   id: string; // Namespaced ID, e.g. "football-data:497410" or "thesportsdb:2051234"
   sport: Sport;
@@ -138,6 +151,8 @@ export interface SportEvent {
   scheduleStatus: ScheduleStatus;
   /** Human-readable explanation of why a match is provisional or confirmed. */
   scheduleStatusReason?: string;
+  /** Changes seen by this server, oldest first. Requires a configured history file. */
+  scheduleChanges?: ScheduleChange[];
   /** Coarse match lifecycle phase (kickoff, halftime, extra time, full-time). */
   matchPhase?: MatchPhase;
   venue?: string;

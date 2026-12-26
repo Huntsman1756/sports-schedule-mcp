@@ -24,6 +24,11 @@ const CacheConfigSchema = z.object({
   maxEntries: z.number().int().min(50).default(1000),
 });
 
+const HistoryConfigSchema = z.object({
+  /** JSON Lines file for detected schedule changes. Nothing is stored when unset. */
+  file: z.string().min(1).optional(),
+});
+
 const FootballDataConfigSchema = z.object({
   apiKey: z.string().optional(),
   baseUrl: z.string().url().default("https://api.football-data.org/v4"),
@@ -77,6 +82,7 @@ export const AppConfigSchema = z.object({
   http: HttpConfigSchema.prefault({}),
   defaultTimezone: z.string().min(1).default("Europe/Madrid"),
   cache: CacheConfigSchema.prefault({}),
+  history: HistoryConfigSchema.prefault({}),
   providers: ProvidersConfigSchema.prefault({}),
 });
 
@@ -154,6 +160,10 @@ export function loadConfig(
     typeof fileConfig.cache === "object" && fileConfig.cache !== null
       ? (fileConfig.cache as Record<string, unknown>)
       : {};
+  const fileHistory =
+    typeof fileConfig.history === "object" && fileConfig.history !== null
+      ? (fileConfig.history as Record<string, unknown>)
+      : {};
   const fileProviders =
     typeof fileConfig.providers === "object" && fileConfig.providers !== null
       ? (fileConfig.providers as Record<string, unknown>)
@@ -200,6 +210,12 @@ export function loadConfig(
       ...stripUndefined({
         scheduleTtlSeconds: parseOptionalInt(env.SPORTS_MCP_CACHE_TTL_SCHEDULES),
         metadataTtlSeconds: parseOptionalInt(env.SPORTS_MCP_CACHE_TTL_METADATA),
+      }),
+    },
+    history: {
+      ...fileHistory,
+      ...stripUndefined({
+        file: parseOptionalString(env.SPORTS_MCP_HISTORY_FILE),
       }),
     },
     providers: {

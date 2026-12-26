@@ -28,7 +28,7 @@ type Match = {
   team2?: string;
   score?: { ft?: unknown };
 };
-type SeasonData = { name?: string; matches?: Match[] };
+type SeasonData = { name?: string; matches?: Match[]; fetchedAt: string };
 
 
 export class OpenFootballAdapter implements SportsProviderAdapter {
@@ -46,12 +46,15 @@ export class OpenFootballAdapter implements SportsProviderAdapter {
   isConfigured(): boolean {
     return true;
   }
-  private source(url = BASE): SourceAttribution {
+  private source(
+    url = BASE,
+    fetchedAt = new Date().toISOString(),
+  ): SourceAttribution {
     return {
       provider: this.id,
       attribution: this.attribution,
       sourceUrl: url,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt,
     };
   }
 
@@ -73,7 +76,8 @@ export class OpenFootballAdapter implements SportsProviderAdapter {
       if (!season.matches?.every(m => m && typeof m.team1 === "string" && typeof m.team2 === "string" &&
         (m.round === undefined || typeof m.round === "string") &&
         (m.date === undefined || typeof m.date === "string"))) throw new Error("Malformed OpenFootball match.");
-      return season;
+      // The season is cached for hours, so keep the time of the download itself.
+      return { ...season, fetchedAt: new Date().toISOString() };
     });
     return value;
   }
@@ -167,7 +171,7 @@ export class OpenFootballAdapter implements SportsProviderAdapter {
             ? undefined
             : "OpenFootball does not establish kickoff confirmation. Verify with the competition organizer.",
           score: { home: ft?.[0] ?? null, away: ft?.[1] ?? null },
-          source: this.source(url),
+          source: this.source(url, json.fetchedAt),
         },
       ];
     });
@@ -354,7 +358,9 @@ export class OpenFootballAdapter implements SportsProviderAdapter {
     );
     return {
       data: limited,
-      source: good.length ? this.source(good[0]!.url) : this.source(),
+      source: good.length
+        ? this.source(good[0]!.url, good[0]!.json.fetchedAt)
+        : this.source(),
       ...(warnings.length ? { warnings } : {}),
     };
   }
