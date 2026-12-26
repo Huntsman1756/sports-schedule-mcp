@@ -17,6 +17,7 @@ const TEAM_ALIAS_MAP: Readonly<Record<string, string>> = {
   // Serie A
   inter: "Internazionale",
   "inter milan": "Internazionale",
+  "internazionale milano": "Internazionale",
   juve: "Juventus",
   milan: "AC Milan",
   napoli: "SSC Napoli",
@@ -70,6 +71,27 @@ export function resolveCanonicalTeamName(query: string): string | undefined {
     return undefined;
   }
   return TEAM_ALIAS_MAP[normalized];
+}
+
+const CLUB_AFFIXES = new Set(["fc", "cf", "afc", "club", "de", "balompie"]);
+
+function stripClubAffixes(normalizedName: string): string {
+  const kept = normalizedName
+    .split(" ")
+    .filter((token) => !CLUB_AFFIXES.has(token));
+  return kept.length > 0 ? kept.join(" ") : normalizedName;
+}
+
+/**
+ * Builds a key for comparing full team names across providers, so that
+ * "Real Betis Balompié" and "Real Betis" match but "Arsenal Women" and "Arsenal" do not.
+ */
+export function teamIdentityKey(name: string): string {
+  const stripped = stripClubAffixes(normalizeSearchText(name));
+  const canonical = resolveCanonicalTeamName(stripped);
+  return canonical
+    ? stripClubAffixes(normalizeSearchText(canonical))
+    : stripped;
 }
 
 /**

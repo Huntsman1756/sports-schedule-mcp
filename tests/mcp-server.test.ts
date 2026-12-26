@@ -304,6 +304,7 @@ describe("MCP server tools and annotations", () => {
         name: "get_team_schedule",
         arguments: {
           team_id: "mock-sports:86",
+          from_date: "2026-04-01",
           confirmed_only: false,
         },
       });
@@ -316,6 +317,7 @@ describe("MCP server tools and annotations", () => {
         name: "get_team_schedule",
         arguments: {
           team_id: "mock-sports:86",
+          from_date: "2026-04-01",
           confirmed_only: true,
         },
       });
@@ -354,7 +356,7 @@ describe("MCP server tools and annotations", () => {
 
       const compScheduleRes = await client.callTool({
         name: "get_competition_schedule",
-        arguments: { competition_id: "mock-sports:PD" },
+        arguments: { competition_id: "mock-sports:PD", from_date: "2026-04-01" },
       });
       assert.notEqual(compScheduleRes.isError, true);
       assert.match(
@@ -448,6 +450,7 @@ describe("MCP server tools and annotations", () => {
         name: "export_schedule_ics",
         arguments: {
           team_name: "Real Madrid",
+          from_date: "2026-04-01",
         },
       });
       assert.notEqual(exportRes.isError, true);
@@ -600,7 +603,7 @@ describe("Streamable HTTP transport", () => {
       };
       assert.equal(healthBody.status, "ok");
       assert.equal(healthBody.name, "sports-schedule-mcp");
-      assert.equal(healthBody.version, "0.6.0");
+      assert.equal(healthBody.version, "0.7.0");
       assert.equal(healthBody.authEnabled, false);
       assert.equal(healthBody.providers[0]?.id, "mock-sports");
 
@@ -619,7 +622,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.6.0");
+      assert.equal(serverInfo?.version, "0.7.0");
       assert.ok(discoverBody.result?.supportedVersions?.includes("2026-07-28"));
     } finally {
       await closeHttpServer(httpServer);
@@ -653,7 +656,7 @@ describe("Streamable HTTP transport", () => {
         authEnabled: boolean;
       };
       assert.equal(healthBody.status, "ok");
-      assert.equal(healthBody.version, "0.6.0");
+      assert.equal(healthBody.version, "0.7.0");
       assert.equal(healthBody.authEnabled, true);
 
       const unauthResponse = await fetch(`${baseUrl}/mcp`, {
@@ -698,7 +701,7 @@ describe("Streamable HTTP transport", () => {
       const serverInfo =
         discoverBody.result?._meta?.["io.modelcontextprotocol/serverInfo"];
       assert.equal(serverInfo?.name, "sports-schedule-mcp");
-      assert.equal(serverInfo?.version, "0.6.0");
+      assert.equal(serverInfo?.version, "0.7.0");
     } finally {
       await closeHttpServer(httpServer);
     }

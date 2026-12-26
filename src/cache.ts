@@ -71,7 +71,7 @@ export class TtlCache<T = unknown> {
 
   async getOrSet<V = T>(
     key: string,
-    ttlSeconds: number,
+    ttlSeconds: number | ((value: V) => number),
     loader: () => Promise<V>,
   ): Promise<{ value: V; cached: boolean }> {
     const existing = this.entries.get(key);
@@ -89,7 +89,11 @@ export class TtlCache<T = unknown> {
         try {
           const value = await loader();
           if (this.generation === gen) {
-            this.set(key, value, ttlSeconds);
+            this.set(
+              key,
+              value,
+              typeof ttlSeconds === "function" ? ttlSeconds(value) : ttlSeconds,
+            );
           }
           return value;
         } finally {

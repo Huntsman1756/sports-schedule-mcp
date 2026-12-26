@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { teamIdentityKey } from "./aliases.js";
 import type { SportsScheduleService } from "./service.js";
 import {
   SUPPORTED_SPORTS,
+  type ScheduleStatus,
   type SportEvent,
   type SourceAttribution,
 } from "./types.js";
@@ -58,6 +60,55 @@ function fixture(event: SportEvent) {
   return `${event.homeTeam.name} vs ${event.awayTeam.name}`;
 }
 
+/** When sources disagree about one fixture, the earliest status listed here is shown. */
+const STATUS_PRIORITY: readonly ScheduleStatus[] = [
+  "live",
+  "finished",
+  "cancelled",
+  "postponed",
+  "confirmed",
+  "provisional",
+  "tbd",
+];
+
+function isSameFixtureFromAnotherSource(a: SportEvent, b: SportEvent) {
+  const sameSource =
+    a.source.provider === b.source.provider &&
+    a.competition.id === b.competition.id;
+  return (
+    !sameSource &&
+    a.sport === b.sport &&
+    teamIdentityKey(a.homeTeam.name) === teamIdentityKey(b.homeTeam.name) &&
+    teamIdentityKey(a.awayTeam.name) === teamIdentityKey(b.awayTeam.name) &&
+    // Different known kickoffs may be a doubleheader or a disagreement worth showing.
+    (!a.startTimeUtc ||
+      !b.startTimeUtc ||
+      Date.parse(a.startTimeUtc) === Date.parse(b.startTimeUtc))
+  );
+}
+
+function deduplicateFixtures(
+  entries: Array<{ day: string; event: SportEvent }>,
+): SportEvent[] {
+  const kept: Array<{ day: string; event: SportEvent }> = [];
+  for (const entry of entries) {
+    const duplicate = kept.find(
+      (other) =>
+        other.day === entry.day &&
+        isSameFixtureFromAnotherSource(other.event, entry.event),
+    );
+    if (!duplicate) {
+      kept.push({ ...entry });
+    } else if (
+      STATUS_PRIORITY.indexOf(entry.event.scheduleStatus) <
+      STATUS_PRIORITY.indexOf(duplicate.event.scheduleStatus)
+    ) {
+      duplicate.event = entry.event;
+    }
+  }
+  return kept.map(({ event }) => event);
+}
+
 export async function sportsBriefing(
   service: SportsScheduleService,
   args: z.infer<typeof schema>,
@@ -102,7 +153,7 @@ export async function sportsBriefing(
     throw new Error("Provide at least one team or competition.");
   const warnings = new Set<string>();
   const sources = new Map<string, SourceAttribution>();
-  const byId = new Map<string, SportEvent>();
+  const byId = new Map<string, { day: string; event: SportEvent }>();
   let partialFailure = false;
   const outcomes = await Promise.allSettled(
     requests.map((request) => request.load()),
@@ -120,17 +171,19 @@ export async function sportsBriefing(
       const day = event.startTimeUtc
         ? local.format(new Date(event.startTimeUtc))
         : event.date;
-      if (day && day >= fromDate && day <= toDate) byId.set(event.id, event);
+      if (day && day >= fromDate && day <= toDate)
+        byId.set(event.id, { day, event });
     }
   });
-  const events = [...byId.values()]
+  const fixtures = deduplicateFixtures([...byId.values()]);
+  const events = [...fixtures]
     .sort((a, b) =>
       (a.startTimeUtc ?? a.date ?? "").localeCompare(
         b.startTimeUtc ?? b.date ?? "",
       ),
     )
     .slice(0, args.limit);
-  if (byId.size > events.length)
+  if (fixtures.length > events.length)
     warnings.add("Overlap estimates cover only the displayed events.");
   const timed = events.filter(
     (e) =>

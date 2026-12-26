@@ -1,7 +1,12 @@
-import type { SportEvent } from "./types.js";
+import type { ScheduleStatus, SportEvent } from "./types.js";
 
 const DEFAULT_EVENT_DURATION_MS = 2 * 60 * 60 * 1000; // 2 hours
 const CRLF = "\r\n";
+const ALL_DAY_LABELS: Partial<Record<ScheduleStatus, string>> = {
+  postponed: "POSTPONED",
+  cancelled: "CANCELLED",
+  tbd: "TBD",
+};
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -107,15 +112,25 @@ function resolveCalendarTiming(event: SportEvent):
   | { kind: "all_day"; start: string; end: string; title: string }
   | null {
   const baseTitle = buildBaseTitle(event);
+  const { scheduleStatus } = event;
 
-  if (event.startTimeUtc && event.scheduleStatus !== "provisional") {
+  // A provisional, postponed or TBD event has no firm time to block out.
+  if (
+    event.startTimeUtc &&
+    scheduleStatus !== "provisional" &&
+    scheduleStatus !== "postponed" &&
+    scheduleStatus !== "tbd"
+  ) {
     const range = formatConfirmedUtcRange(event.startTimeUtc);
     if (range) {
       return {
         kind: "timed",
         start: range.start,
         end: range.end,
-        title: baseTitle,
+        title:
+          scheduleStatus === "cancelled"
+            ? `[CANCELLED] ${baseTitle}`
+            : baseTitle,
       };
     }
   }
@@ -130,7 +145,7 @@ function resolveCalendarTiming(event: SportEvent):
         kind: "all_day",
         start: allDayRange.start,
         end: allDayRange.end,
-        title: `[PROVISIONAL] ${baseTitle}`,
+        title: `[${ALL_DAY_LABELS[scheduleStatus] ?? "PROVISIONAL"}] ${baseTitle}`,
       };
     }
   }

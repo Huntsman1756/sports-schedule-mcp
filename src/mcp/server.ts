@@ -20,7 +20,7 @@ import {
 
 export const SERVER_INFO = {
   name: "sports-schedule-mcp",
-  version: "0.6.0",
+  version: "0.7.0",
 } as const;
 
 export const READ_ONLY_ANNOTATIONS = {
@@ -503,7 +503,7 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
     {
       title: "Get Team Schedule",
       description:
-        "Get upcoming or recent matches for a team, explicitly distinguishing [CONFIRMED] kickoff times from [PROVISIONAL] schedules.",
+        "Get matches for a team, from today onwards unless dates are given, explicitly distinguishing [CONFIRMED] kickoff times from [PROVISIONAL] schedules.",
       inputSchema: {
         team_id: z
           .string()
@@ -522,7 +522,9 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
         from_date: z
           .string()
           .optional()
-          .describe("Filter events starting on or after YYYY-MM-DD."),
+          .describe(
+            "Filter events starting on or after YYYY-MM-DD. Defaults to today when no dates or round are given; set it to include past events.",
+          ),
         to_date: z
           .string()
           .optional()
@@ -599,7 +601,7 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
     {
       title: "Get Competition Schedule",
       description:
-        "Get fixtures for a competition/league, highlighting [CONFIRMED] vs [PROVISIONAL] kickoff times.",
+        "Get fixtures for a competition/league, from today onwards unless dates or a round are given, highlighting [CONFIRMED] vs [PROVISIONAL] kickoff times.",
       inputSchema: {
         competition_id: z
           .string()
@@ -618,7 +620,9 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
         from_date: z
           .string()
           .optional()
-          .describe("Filter events starting on or after YYYY-MM-DD."),
+          .describe(
+            "Filter events starting on or after YYYY-MM-DD. Defaults to today when no dates or round are given; set it to include past events.",
+          ),
         to_date: z
           .string()
           .optional()
@@ -837,7 +841,9 @@ export function createMcpServer(service: SportsScheduleService): McpServer {
         from_date: z
           .string()
           .optional()
-          .describe("Filter events starting on or after YYYY-MM-DD."),
+          .describe(
+            "Filter events starting on or after YYYY-MM-DD. Defaults to today when no dates or round are given; set it to include past events.",
+          ),
         to_date: z
           .string()
           .optional()
