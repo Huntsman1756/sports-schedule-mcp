@@ -128,7 +128,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
@@ -148,7 +148,7 @@ npm install
 npm run build
 ```
 
-Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.7.0.tgz" sports-schedule-mcp tools`.
+Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.8.0.tgz" sports-schedule-mcp tools`.
 
 ---
 
@@ -270,6 +270,7 @@ Configuration precedence follows: **CLI flags > environment variables > JSON con
 | `THESPORTSDB_API_KEY` | `123` | Optional TheSportsDB API key (defaults to public test key `"123"`). |
 | `JOLPICA_F1_BASE_URL` | `https://api.jolpi.ca/ergast/f1` | Optional Jolpica-F1 API base URL (open-source Ergast successor; no API key required). |
 | `SPORTS_MCP_ICS_FEEDS` | *(empty)* | Optional JSON array of custom public `.ics` feed objects (`id`, `name`, `sport`, `url`, optional `teamName`). |
+| `SPORTS_MCP_HISTORY_FILE` | *(empty)* | Optional file for detected kickoff changes (see [Kickoff change history](#kickoff-change-history)). Nothing is stored when empty. |
 | `SPORTS_MCP_CONFIG` | *(empty)* | Optional path to a JSON configuration file overriding defaults. |
 
 ### CLI Flags (`src/index.ts`)
@@ -303,6 +304,9 @@ Validated at startup via `AppConfigSchema` in `src/config.ts`:
     "scheduleTtlSeconds": 900,
     "metadataTtlSeconds": 21600,
     "maxEntries": 1000
+  },
+  "history": {
+    "file": "/path/to/sports-history.jsonl"
   },
   "providers": {
     "priority": ["football-data", "openfootball", "jolpica-f1", "ics", "thesportsdb"],
@@ -355,6 +359,18 @@ All 9 tools expose official MCP safety annotations for read-only external querie
 | `export_schedule_ics` | Export a team or competition schedule as an RFC 5545 iCalendar (`.ics`) block and 1-click Google Calendar links, marking `[PROVISIONAL]` fixtures clearly. | `team_id` (`string`, optional); `team_name` (`string`, optional); `competition_id` (`string`, optional — at least one of `team_id`, `team_name`, or `competition_id` is required); `sport` (optional, default `"football"`); `round` (`string`, optional); `from_date` (`YYYY-MM-DD`, optional); `to_date` (`YYYY-MM-DD`, optional); `confirmed_only` (`boolean`, optional, default `false`); `limit` (`1`–`50`, optional, default `10`); `timezone` (IANA, optional); `calendar_name` (`string`, optional). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_sports_briefing` | Combine team and competition schedules for a day, weekend, or custom date range, and estimate viewing overlaps for confirmed and live events. | `team_names` (`string[]`, optional, max 10, default `[]`); `competition_ids` (`string[]`, optional, max 10, default `[]` — at least one team or competition is required); `sport` (optional, default `"football"`); `period` (`"day" \| "weekend" \| "custom"`, optional, default `"day"`); `date` (`YYYY-MM-DD`, optional anchor date for `day`/`weekend`); `from_date` (`YYYY-MM-DD`, optional, required for `custom`); `to_date` (`YYYY-MM-DD`, optional, required for `custom`); `timezone` (IANA, optional); `limit` (`1`–`100`, optional, default `50`); `duration_minutes` (`30`–`300`, optional, default `120`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
 | `get_motorsport_weekend` | Find the next Formula 1 race weekend or a specific round, merging Jolpica-F1 and OpenF1 session calendars (practice, qualifying, sprint, and race) when available. | `date` (`YYYY-MM-DD`, optional — first local race date to consider, defaults to today); `round` (`1`–`40`, optional — exact F1 round in the year of `date`, overriding the `date` filter); `timezone` (IANA, optional, default `"Europe/Madrid"`). | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` |
+
+### Kickoff Change History
+
+Set `SPORTS_MCP_HISTORY_FILE` to a writable path to let agents answer "has this match moved?". Schedules and event details then include `scheduleChanges`:
+
+```text
+- Schedule change: 2027-01-03 [PROVISIONAL] → 2027-01-04 21:00 GMT+1 [CONFIRMED], detected 2026-12-26T11:00:00.000Z
+```
+
+- Changes are detected when a schedule is queried, so ask regularly. `detectedAt` is when this server saw the change, not when it was announced.
+- Each fixture is only compared with earlier data from the same provider, so switching providers is not reported as a change.
+- The file stays on your machine, only grows, and contains team names and event IDs from every queried source, including private ICS feeds. Delete it to start again.
 
 ### Match Lifecycle Milestones, Period Scores & Lineups
 

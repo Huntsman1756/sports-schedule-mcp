@@ -24,7 +24,7 @@ const PROVIDER_ATTRIBUTION =
   "Sports data provided by TheSportsDB (https://www.thesportsdb.com)";
 const REQUEST_TIMEOUT_MS = 10_000;
 const USER_AGENT =
-  "sports-schedule-mcp/0.7.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
+  "sports-schedule-mcp/0.8.0 (+https://github.com/Huntsman1756/sports-schedule-mcp)";
 
 const SPORT_TO_THESPORTSDB: Record<Sport, string> = {
   football: "Soccer",

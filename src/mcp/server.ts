@@ -3,13 +3,14 @@ import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildGoogleCalendarUrl, generateIcsCalendar } from "../calendar.js";
 import { registerMotorsport } from "../motorsport.js";
-import { SportsScheduleService } from "../service.js";
+import { formatLocalTime, SportsScheduleService } from "../service.js";
 import {
   SUPPORTED_SPORTS,
   type Competition,
   type CompetitionStandings,
   type EventScore,
   type PeriodScore,
+  type ScheduleState,
   type ScheduleStatus,
   type SourceAttribution,
   type SportEvent,
@@ -20,7 +21,7 @@ import {
 
 export const SERVER_INFO = {
   name: "sports-schedule-mcp",
-  version: "0.7.0",
+  version: "0.8.0",
 } as const;
 
 export const READ_ONLY_ANNOTATIONS = {
@@ -118,6 +119,15 @@ function formatBroadcasts(event: SportEvent): string | null {
     .join(", ");
 }
 
+function formatScheduleState(state: ScheduleState, timezone?: string): string {
+  const when =
+    (timezone ? formatLocalTime(state.startTimeUtc, timezone) : null) ??
+    state.startTimeUtc ??
+    state.date ??
+    "no date";
+  return `${when} ${formatStatusLabel(state.scheduleStatus)}`;
+}
+
 function formatEventMarkdown(event: SportEvent): string {
   const statusTag = formatStatusLabel(event.scheduleStatus);
   const score = formatScore(event);
@@ -137,6 +147,11 @@ function formatEventMarkdown(event: SportEvent): string {
   }
   if (event.scheduleStatusReason) {
     lines.push(`  - Schedule note: ${event.scheduleStatusReason}`);
+  }
+  for (const change of event.scheduleChanges ?? []) {
+    lines.push(
+      `  - Schedule change: ${formatScheduleState(change.from, event.timezone)} → ${formatScheduleState(change.to, event.timezone)}, detected ${change.detectedAt}`,
+    );
   }
   if (event.venue) {
     lines.push(`  - Venue: ${event.venue}`);

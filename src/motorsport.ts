@@ -79,7 +79,7 @@ export async function getWeekend(
     try {
       const { value } = await store.getOrSet(url, 900, async () => {
         const response = await fetchFn(url, {
-          headers: { "User-Agent": "sports-schedule-mcp/0.7.0" },
+          headers: { "User-Agent": "sports-schedule-mcp/0.8.0" },
           signal: AbortSignal.timeout(10000),
         });
         if (!response.ok) throw new Error();
