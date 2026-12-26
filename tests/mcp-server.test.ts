@@ -304,6 +304,7 @@ describe("MCP server tools and annotations", () => {
         name: "get_team_schedule",
         arguments: {
           team_id: "mock-sports:86",
+          from_date: "2026-04-01",
           confirmed_only: false,
         },
       });
@@ -316,6 +317,7 @@ describe("MCP server tools and annotations", () => {
         name: "get_team_schedule",
         arguments: {
           team_id: "mock-sports:86",
+          from_date: "2026-04-01",
           confirmed_only: true,
         },
       });
@@ -354,7 +356,7 @@ describe("MCP server tools and annotations", () => {
 
       const compScheduleRes = await client.callTool({
         name: "get_competition_schedule",
-        arguments: { competition_id: "mock-sports:PD" },
+        arguments: { competition_id: "mock-sports:PD", from_date: "2026-04-01" },
       });
       assert.notEqual(compScheduleRes.isError, true);
       assert.match(
@@ -448,6 +450,7 @@ describe("MCP server tools and annotations", () => {
         name: "export_schedule_ics",
         arguments: {
           team_name: "Real Madrid",
+          from_date: "2026-04-01",
         },
       });
       assert.notEqual(exportRes.isError, true);

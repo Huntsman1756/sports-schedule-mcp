@@ -120,6 +120,36 @@ function shiftDate(date: string, days: number): string {
     .slice(0, 10);
 }
 
+/**
+ * Start date for queries without any date: today in UTC or in the requested time zone,
+ * whichever is earlier, so matches still under way around midnight are kept.
+ */
+function defaultFromDate(timezone: string): string {
+  const now = new Date();
+  const utcToday = now.toISOString().slice(0, 10);
+  let localToday = utcToday;
+  try {
+    localToday = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone }).format(
+      now,
+    );
+  } catch {
+    // Unknown time zones are displayed in UTC, so use the UTC date too.
+  }
+  return localToday < utcToday ? localToday : utcToday;
+}
+
+function noUpcomingWarning(
+  events: SportEvent[],
+  upcomingFrom: string | undefined,
+): string[] {
+  const hasUpcoming = events.some(
+    ({ date }) => !upcomingFrom || !date || date >= upcomingFrom,
+  );
+  return events.length === 0 || hasUpcoming
+    ? []
+    : ["No upcoming events found. Set from_date to include past events."];
+}
+
 /** Reads the team name out of a name-based ID such as "openfootball:team:real%20betis". */
 function decodeTeamName(teamId: string): string | null {
   const match = /(?:^|:)team:(.+)$/.exec(teamId);
@@ -515,11 +545,13 @@ export class SportsScheduleService {
 
     const timezone = this.resolveTimezone(query.timezone);
     const limit = clampLimit(query.limit, DEFAULT_TEAM_LIMIT, MAX_TEAM_LIMIT);
+    const upcomingFrom =
+      query.fromDate || query.toDate ? undefined : defaultFromDate(timezone);
     const cacheKey = `team-schedule:${JSON.stringify({
       teamId: rawTeamId ?? null,
       teamName: rawTeamName?.toLowerCase() ?? null,
       sport: query.sport ?? null,
-      fromDate: query.fromDate ?? null,
+      fromDate: query.fromDate ?? upcomingFrom ?? null,
       toDate: query.toDate ?? null,
       confirmedOnly: Boolean(query.confirmedOnly),
       limit,
@@ -561,7 +593,8 @@ export class SportsScheduleService {
           sport: query.sport ?? resolvedTeam?.sport,
           fromDate: query.fromDate,
           toDate: query.toDate,
-          limit: query.confirmedOnly ? undefined : limit,
+          // Applied after filtering, or past events would use up the limit.
+          limit: query.confirmedOnly || upcomingFrom ? undefined : limit,
         };
 
         const fetchResult = await this.executeTargetedOrFallback(
@@ -588,10 +621,11 @@ export class SportsScheduleService {
             ...preWarnings,
             ...fetchResult.warnings,
             ...confirmed.warnings,
+            ...noUpcomingWarning(confirmed.events, upcomingFrom),
           ]),
         ];
         const processed = processEvents(confirmed.events, {
-          fromDate: query.fromDate,
+          fromDate: query.fromDate ?? upcomingFrom,
           toDate: query.toDate,
           confirmedOnly: query.confirmedOnly,
           timezone,
@@ -626,12 +660,16 @@ export class SportsScheduleService {
       DEFAULT_COMPETITION_LIMIT,
       MAX_COMPETITION_LIMIT,
     );
+    const upcomingFrom =
+      query.fromDate || query.toDate || query.round
+        ? undefined
+        : defaultFromDate(timezone);
 
     const cacheKey = `competition-schedule:${JSON.stringify({
       competitionId,
       sport: query.sport ?? null,
       round: query.round ?? null,
-      fromDate: query.fromDate ?? null,
+      fromDate: query.fromDate ?? upcomingFrom ?? null,
       toDate: query.toDate ?? null,
       confirmedOnly: Boolean(query.confirmedOnly),
       limit,
@@ -647,7 +685,8 @@ export class SportsScheduleService {
           round: query.round,
           fromDate: query.fromDate,
           toDate: query.toDate,
-          limit: query.confirmedOnly ? undefined : limit,
+          // Applied after filtering, or past events would use up the limit.
+          limit: query.confirmedOnly || upcomingFrom ? undefined : limit,
         };
 
         const fetchResult = await this.executeTargetedOrFallback(
@@ -658,7 +697,7 @@ export class SportsScheduleService {
         );
 
         const processed = processEvents(fetchResult.data ?? [], {
-          fromDate: query.fromDate,
+          fromDate: query.fromDate ?? upcomingFrom,
           toDate: query.toDate,
           confirmedOnly: query.confirmedOnly,
           timezone,
@@ -668,7 +707,10 @@ export class SportsScheduleService {
         return {
           events: processed,
           sources: deduplicateSources(fetchResult.sources),
-          warnings: fetchResult.warnings,
+          warnings: [
+            ...fetchResult.warnings,
+            ...noUpcomingWarning(fetchResult.data ?? [], upcomingFrom),
+          ],
         };
       },
     );

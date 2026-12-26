@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Team schedules without an API key**: Upcoming OpenFootball fixtures are replaced by the same fixture from another provider when that provider knows its kickoff, including fixtures moved up to 3 days from their matchday date, so they are no longer always `provisional`.
 - **Formula 1**: `get_team_schedule` no longer returns the F1 calendar for team IDs that are not F1 constructors.
 - **Cache**: Team and competition lookups with provider warnings are retried after 60 seconds instead of being kept for the full metadata TTL.
+- **Schedules without dates**: `get_team_schedule`, `get_competition_schedule` and `export_schedule_ics` now start today instead of at the beginning of the season. Set `from_date` to include past events; competition queries with a `round` are unchanged.
 - **`get_sports_briefing`**: A fixture listed by several sources appears once and no longer overlaps with itself.
 
 ## [0.6.0] - 2026-12-20

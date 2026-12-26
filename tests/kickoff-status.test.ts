@@ -336,6 +336,58 @@ describe("service kickoff resolution", () => {
   });
 });
 
+describe("schedules without dates", () => {
+  const match = (days: number) => ({
+    round: days < 0 ? "Matchday 1" : "Matchday 2",
+    date: isoDate(days),
+    team1: "Arsenal FC",
+    team2: `Rival ${days} FC`,
+  });
+  const serviceWith = (...days: number[]) => {
+    const config = loadConfig({}, {});
+    return new SportsScheduleService(
+      createProviders(config, async (input) =>
+        json({ matches: String(input).includes("en.1.json") ? days.map(match) : [] }),
+      ),
+      config,
+    );
+  };
+  const team = { teamName: "Arsenal", sport: "football" as const };
+  const league = { competitionId: "openfootball:PL" };
+  const dates = (result: { events: SportEvent[] }) => result.events.map((e) => e.date);
+
+  it("starts today and applies the limit after skipping past events", async () => {
+    const service = serviceWith(-14, -7, 0, 7);
+    for (const result of [
+      await service.getTeamSchedule({ ...team, limit: 2 }),
+      await service.getCompetitionSchedule({ ...league, limit: 2 }),
+    ]) {
+      assert.deepEqual(dates(result), [isoDate(0), isoDate(7)]);
+    }
+  });
+
+  it("still returns past events for explicit dates or rounds", async () => {
+    const service = serviceWith(-7, 7);
+    const toDate = isoDate(0);
+    assert.deepEqual(dates(await service.getTeamSchedule({ ...team, toDate })), [isoDate(-7)]);
+    assert.deepEqual(
+      dates(await service.getCompetitionSchedule({ ...league, round: "1" })),
+      [isoDate(-7)],
+    );
+  });
+
+  it("explains an empty result when only past events exist", async () => {
+    const service = serviceWith(-7);
+    for (const result of [
+      await service.getTeamSchedule(team),
+      await service.getCompetitionSchedule(league),
+    ]) {
+      assert.equal(result.events.length, 0);
+      assert.ok(result.warnings.some((w) => w.includes("from_date")));
+    }
+  });
+});
+
 describe("briefing deduplication", () => {
   async function brief(first: string, second: string) {
     const feeds = [
