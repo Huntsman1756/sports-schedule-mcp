@@ -10,6 +10,12 @@ Find fixtures, standings and results across 14 sports. Check whether kickoff tim
 
 [Quick start](#quick-start) · [Agent instructions](SKILL.md) · [Automation examples](examples/automations.md) · [MCP catalog](https://huntsman1756.github.io/spain-daily-mcp/)
 
+## Try it before installing
+
+The [Glama listing](https://glama.ai/mcp/servers/Huntsman1756/sports-schedule-mcp) lets you browse the tools, check the quality score and test the server online with MCP Inspector.
+
+[![sports-schedule-mcp MCP server](https://glama.ai/mcp/servers/Huntsman1756/sports-schedule-mcp/badges/score.svg)](https://glama.ai/mcp/servers/Huntsman1756/sports-schedule-mcp)
+
 ## Connect your agent
 
 Only connect calendars intended for your agent. Events can include identifying details. Store private feed URLs and API keys outside version control.
@@ -128,7 +134,7 @@ Expected response (`200 OK`):
 {
   "status": "ok",
   "name": "sports-schedule-mcp",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "protocol": "2026-07-28 (with 2025-* fallback)",
   "authEnabled": false,
   "providers": [...]
@@ -148,7 +154,7 @@ npm install
 npm run build
 ```
 
-Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.8.0.tgz" sports-schedule-mcp tools`.
+Then run locally with `npm start` (`node dist/index.js`), `npm run start:http`, or pack and test a tarball with `npm pack` and `npx --yes --package="./sports-schedule-mcp-0.8.1.tgz" sports-schedule-mcp tools`.
 
 ---
 

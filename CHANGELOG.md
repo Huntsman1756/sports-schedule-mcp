@@ -4,6 +4,12 @@ All notable changes to `sports-schedule-mcp` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-26
+
+### Added
+- Metadata for the official MCP Registry (`server.json`, `mcpName`), published automatically with each release.
+- Link to the Glama listing in the README.
+
 ## [0.8.0] - 2026-12-26
 
 ### Added
