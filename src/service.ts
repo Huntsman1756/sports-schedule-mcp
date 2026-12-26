@@ -3,6 +3,7 @@ import {
   matchesTeamQuery,
   normalizeSearchText,
   resolveCanonicalTeamName,
+  teamIdentityKey,
 } from "./aliases.js";
 import { TtlCache } from "./cache.js";
 import type { AppConfig } from "./config.js";
@@ -23,6 +24,12 @@ const DEFAULT_TEAM_LIMIT = 15;
 const MAX_TEAM_LIMIT = 50;
 const DEFAULT_COMPETITION_LIMIT = 20;
 const MAX_COMPETITION_LIMIT = 100;
+/** Results missing a provider's data are retried soon instead of kept for the full TTL. */
+const DEGRADED_TTL_SECONDS = 60;
+/** Providers that publish fixture dates but never confirm kickoff times. */
+const DATE_ONLY_PROVIDERS: ReadonlySet<string> = new Set(["openfootball"]);
+/** How far a fixture may move from its placeholder matchday date, e.g. Sunday to Monday. */
+const MAX_RESCHEDULE_DAYS = 3;
 
 /**
  * Formats a UTC ISO-8601 timestamp into a readable local date/time string
@@ -101,6 +108,27 @@ function parsePrefixedId(id: string): { providerId: string; rawId: string } | nu
     providerId: id.slice(0, idx),
     rawId: id.slice(idx + 1),
   };
+}
+
+function cacheTtl(ttlSeconds: number, degraded: boolean): number {
+  return degraded ? Math.min(ttlSeconds, DEGRADED_TTL_SECONDS) : ttlSeconds;
+}
+
+function shiftDate(date: string, days: number): string {
+  return new Date(Date.parse(date) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Reads the team name out of a name-based ID such as "openfootball:team:real%20betis". */
+function decodeTeamName(teamId: string): string | null {
+  const match = /(?:^|:)team:(.+)$/.exec(teamId);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
 }
 
 function clampLimit(
@@ -336,7 +364,8 @@ export class SportsScheduleService {
 
     const { value } = await this.cache.getOrSet(
       cacheKey,
-      this.config.cache.metadataTtlSeconds,
+      ({ warnings }) =>
+        cacheTtl(this.config.cache.metadataTtlSeconds, warnings.length > 0),
       async () => {
         const eligible = this.getActiveProviders(targetSport);
         if (eligible.length === 0) {
@@ -411,7 +440,8 @@ export class SportsScheduleService {
 
     const { value } = await this.cache.getOrSet(
       cacheKey,
-      this.config.cache.metadataTtlSeconds,
+      ({ warnings }) =>
+        cacheTtl(this.config.cache.metadataTtlSeconds, warnings.length > 0),
       async () => {
         const eligible = this.getActiveProviders(sport);
         if (eligible.length === 0) {
@@ -496,9 +526,10 @@ export class SportsScheduleService {
       timezone,
     })}`;
 
+    let degraded = false;
     const { value } = await this.cache.getOrSet(
       cacheKey,
-      this.config.cache.scheduleTtlSeconds,
+      () => cacheTtl(this.config.cache.scheduleTtlSeconds, degraded),
       async () => {
         let resolvedTeam: Team | undefined;
         let targetId = rawTeamId;
@@ -509,6 +540,7 @@ export class SportsScheduleService {
           const searchResult = await this.searchTeams(rawTeamName, query.sport);
           preSources.push(...searchResult.sources);
           preWarnings.push(...searchResult.warnings);
+          degraded = searchResult.warnings.length > 0;
 
           if (searchResult.teams.length === 0) {
             return {
@@ -539,12 +571,26 @@ export class SportsScheduleService {
           (events) => events.length > 0,
         );
 
+        const confirmed = await this.confirmDateOnlyEvents(
+          targetId!,
+          fetchResult.data ?? [],
+          providerOptions,
+        );
+        degraded ||= confirmed.warnings.length > 0;
+
         const combinedSources = deduplicateSources([
           ...preSources,
           ...fetchResult.sources,
+          ...confirmed.sources,
         ]);
-        const combinedWarnings = [...preWarnings, ...fetchResult.warnings];
-        const processed = processEvents(fetchResult.data ?? [], {
+        const combinedWarnings = [
+          ...new Set([
+            ...preWarnings,
+            ...fetchResult.warnings,
+            ...confirmed.warnings,
+          ]),
+        ];
+        const processed = processEvents(confirmed.events, {
           fromDate: query.fromDate,
           toDate: query.toDate,
           confirmedOnly: query.confirmedOnly,
@@ -826,6 +872,114 @@ export class SportsScheduleService {
   resolveTimezone(timezone?: string): string {
     const trimmed = timezone?.trim();
     return trimmed && trimmed.length > 0 ? trimmed : this.config.defaultTimezone;
+  }
+
+  /**
+   * Replaces upcoming fixtures from date-only providers with the same fixture from
+   * another provider that knows its kickoff. Unmatched fixtures stay provisional.
+   */
+  private async confirmDateOnlyEvents(
+    teamId: string,
+    events: SportEvent[],
+    options: { fromDate?: string; toDate?: string },
+  ): Promise<{
+    events: SportEvent[];
+    sources: SourceAttribution[];
+    warnings: string[];
+  }> {
+    const unchanged = { events, sources: [], warnings: [] };
+    // Yesterday rather than today, so late matches west of UTC are still covered.
+    const earliest = shiftDate(new Date().toISOString(), -1);
+    const needsKickoff = (event: SportEvent): boolean =>
+      DATE_ONLY_PROVIDERS.has(event.source.provider) &&
+      event.scheduleStatus === "provisional" &&
+      event.date !== null &&
+      event.date >= earliest;
+    const teamName = decodeTeamName(teamId);
+    const pending = events.find(needsKickoff);
+    if (!teamName || !pending) {
+      return unchanged;
+    }
+
+    const teamKey = teamIdentityKey(teamName);
+    const { sport } = pending;
+    const warnings: string[] = [];
+    let candidates: Team[];
+    try {
+      const search = await this.searchTeams(teamKey, sport);
+      warnings.push(...search.warnings);
+      candidates = search.teams.filter(
+        (team) =>
+          !DATE_ONLY_PROVIDERS.has(team.provider) &&
+          teamIdentityKey(team.name) === teamKey,
+      );
+    } catch (error) {
+      return {
+        ...unchanged,
+        warnings: [`Could not look up kickoff times: ${getErrorMessage(error)}`],
+      };
+    }
+
+    const known: SportEvent[] = [];
+    const sources: SourceAttribution[] = [];
+    for (const team of candidates) {
+      try {
+        const result = await this.executeTargetedOrFallback(
+          team.id,
+          sport,
+          (provider, id) =>
+            provider.getTeamSchedule(id, {
+              sport,
+              fromDate:
+                options.fromDate &&
+                shiftDate(options.fromDate, -MAX_RESCHEDULE_DAYS),
+              toDate:
+                options.toDate && shiftDate(options.toDate, MAX_RESCHEDULE_DAYS),
+            }),
+          (found) => found.length > 0,
+        );
+        known.push(...(result.data ?? []));
+        sources.push(...result.sources);
+      } catch (error) {
+        warnings.push(
+          `Could not check kickoff times with "${team.provider}": ${getErrorMessage(error)}`,
+        );
+      }
+    }
+
+    const isSameFixture = (listed: SportEvent, other: SportEvent): boolean => {
+      if (!listed.date || !other.date) return false;
+      const sameHome =
+        teamIdentityKey(listed.homeTeam.name) ===
+        teamIdentityKey(other.homeTeam.name);
+      const sameAway =
+        teamIdentityKey(listed.awayTeam.name) ===
+        teamIdentityKey(other.awayTeam.name);
+      if (sameHome && sameAway) {
+        return (
+          Math.abs(Date.parse(listed.date) - Date.parse(other.date)) <=
+          MAX_RESCHEDULE_DAYS * 86_400_000
+        );
+      }
+      // A football team plays at most once a day, so on the same date its own side is
+      // enough, even when providers spell the opponent differently.
+      const teamIsHome = teamIdentityKey(listed.homeTeam.name) === teamKey;
+      return listed.date === other.date && (teamIsHome ? sameHome : sameAway);
+    };
+    return {
+      events: events.map((event) =>
+        needsKickoff(event)
+          ? (known.find(
+              (other) =>
+                other.scheduleStatus !== "provisional" &&
+                other.scheduleStatus !== "tbd" &&
+                isSameFixture(event, other),
+            ) ?? event)
+          : event,
+      ),
+      sources,
+      warnings,
+    };
   }
 
   private getActiveProviders(sport?: Sport): SportsProviderAdapter[] {

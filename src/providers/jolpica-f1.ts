@@ -276,6 +276,21 @@ export class JolpicaF1Adapter implements SportsProviderAdapter {
       throw new Error(`Invalid ${this.id} identifier: "${teamId}".`);
     }
 
+    // Every constructor races the full calendar, but an unprefixed ID may belong to another provider.
+    const { payload, url } =
+      await this.requestJson<JolpicaConstructorsResponse>(
+        "/current/constructors.json",
+      );
+    const constructors = payload.MRData?.ConstructorTable?.Constructors ?? [];
+    if (
+      !constructors.some(
+        ({ constructorId }) =>
+          constructorId?.toLowerCase() === rawId.toLowerCase(),
+      )
+    ) {
+      return { data: [], source: this.buildSource(url) };
+    }
+
     return this.getCompetitionSchedule(F1_COMPETITION.id, options);
   }
 

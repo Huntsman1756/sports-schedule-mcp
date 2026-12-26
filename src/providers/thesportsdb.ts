@@ -1,3 +1,4 @@
+import { normalizeSearchText } from "../aliases.js";
 import {
   SUPPORTED_SPORTS,
   type BroadcastInfo,
@@ -57,6 +58,11 @@ const THESPORTSDB_TO_SPORT: Record<string, Sport> = {
   cricket: "cricket",
   baseball: "baseball",
   rugby: "rugby",
+};
+
+/** Teams TheSportsDB only finds under a different name ("Athletic Club" returns a Brazilian club). */
+const SEARCH_NAMES: Readonly<Record<string, string>> = {
+  "athletic club": "Athletic Bilbao",
 };
 
 interface CuratedCompetitionEntry {
@@ -302,6 +308,7 @@ export interface TheSportsDbRawEvent {
   strTime?: string | null;
   strTimestamp?: string | null;
   strStatus?: string | null;
+  strPostponed?: string | null;
   strVenue?: string | null;
   strTVStation?: string | null;
 }
@@ -361,6 +368,19 @@ function isPlaceholderTime(strTime: string | null | undefined): boolean {
   return false;
 }
 
+function hasUndefinedKickoffTime(rawEvent: TheSportsDbRawEvent): boolean {
+  return (
+    isPlaceholderTime(rawEvent.strTime) ||
+    /\b(tbd|time\s+to\s+be\s+(defined|confirmed))\b/i.test(
+      cleanString(rawEvent.strStatus) ?? "",
+    )
+  );
+}
+
+function isFlaggedPostponed(rawEvent: TheSportsDbRawEvent): boolean {
+  return /^yes$/i.test(cleanString(rawEvent.strPostponed) ?? "");
+}
+
 export function classifyTheSportsDbStatus(
   rawEvent: TheSportsDbRawEvent,
 ): ClassifiedStatus {
@@ -398,6 +418,14 @@ export function classifyTheSportsDbStatus(
     };
   }
 
+  // Checked after finished/live: the flag can outlast a rescheduled match being played.
+  if (isFlaggedPostponed(rawEvent)) {
+    return {
+      scheduleStatus: "postponed",
+      scheduleStatusReason: "Event flagged as postponed by TheSportsDB.",
+    };
+  }
+
   const dateEvent = cleanString(rawEvent.dateEvent);
   if (!dateEvent) {
     return {
@@ -406,11 +434,11 @@ export function classifyTheSportsDbStatus(
     };
   }
 
-  if (isPlaceholderTime(rawEvent.strTime)) {
+  if (hasUndefinedKickoffTime(rawEvent)) {
     return {
       scheduleStatus: "provisional",
       scheduleStatusReason:
-        "Date listed without a confirmed kickoff time (midnight/empty placeholder).",
+        "Date listed without a confirmed kickoff time (time to be defined or placeholder).",
     };
   }
 
@@ -428,7 +456,7 @@ export function classifyTheSportsDbMatchPhase(
 ): MatchPhase {
   const statusText = cleanString(rawEvent.strStatus) ?? "";
   if (!statusText) {
-    return "pre_match";
+    return isFlaggedPostponed(rawEvent) ? "postponed" : "pre_match";
   }
 
   if (/\bpostponed\b/i.test(statusText) || /\bpst\b/i.test(statusText)) {
@@ -471,7 +499,7 @@ export function classifyTheSportsDbMatchPhase(
   }
 
   if (/\b(ns|not\s+started|time\s+to\s+be\s+defined)\b/i.test(statusText)) {
-    return "pre_match";
+    return isFlaggedPostponed(rawEvent) ? "postponed" : "pre_match";
   }
 
   return "unknown";
@@ -492,7 +520,7 @@ function parseIsoTimestampUtc(value: string): string | null {
 
 function buildStartTimeUtc(rawEvent: TheSportsDbRawEvent): string | null {
   const dateEvent = cleanString(rawEvent.dateEvent);
-  if (!dateEvent || isPlaceholderTime(rawEvent.strTime)) {
+  if (!dateEvent || hasUndefinedKickoffTime(rawEvent)) {
     return null;
   }
 
@@ -628,8 +656,10 @@ export class TheSportsDBAdapter implements SportsProviderAdapter {
       };
     }
 
+    const searchName =
+      SEARCH_NAMES[normalizeSearchText(trimmedQuery)] ?? trimmedQuery;
     const url = this.buildUrl(
-      `searchteams.php?t=${encodeURIComponent(trimmedQuery)}`,
+      `searchteams.php?t=${encodeURIComponent(searchName)}`,
     );
     const { payload, fetchedAt, safeUrl } =
       await this.fetchJson<TheSportsDbTeamsResponse>(url);

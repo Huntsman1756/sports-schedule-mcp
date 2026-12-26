@@ -171,6 +171,51 @@ function isValidCalendarDate(
   );
 }
 
+/**
+ * Converts a wall-clock time in an IANA time zone to UTC, or returns null when
+ * the zone is unknown (for example a custom VTIMEZONE name).
+ */
+function zonedTimeToUtc(wallClockIso: string, timeZone: string): string | null {
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+  } catch {
+    return null;
+  }
+
+  const offsetAt = (instant: number): number => {
+    const parts = Object.fromEntries(
+      formatter
+        .formatToParts(new Date(instant))
+        .map((part) => [part.type, Number(part.value)]),
+    );
+    return (
+      Date.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second,
+      ) - instant
+    );
+  };
+
+  const wallClock = Date.parse(wallClockIso);
+  // The second pass uses the offset in force at the kickoff itself, not at the first guess.
+  const firstGuess = wallClock - offsetAt(wallClock);
+  return new Date(wallClock - offsetAt(firstGuess)).toISOString();
+}
+
 function parseIcsDateTime(prop?: IcsProperty): ParsedStart {
   if (!prop) return { kind: "missing" };
   const raw = prop.value.trim();
@@ -367,16 +412,24 @@ export function parseIcsEvents(
       matchPhase = "pre_match";
     } else if (parsedStart.kind === "datetime") {
       date = parsedStart.date;
-      startTimeUtc = parsedStart.startTimeUtc;
-      scheduleStatus = "confirmed";
       if (parsedStart.isUtc) {
-        scheduleStatusReason = "Kickoff date and time published in ICS feed.";
+        startTimeUtc = parsedStart.startTimeUtc;
       } else if (parsedStart.tzid) {
-        // Floating/TZID timestamps without an explicit offset are treated as UTC without offset conversion.
-        scheduleStatusReason = `Kickoff date and time published in ICS feed (TZID=${parsedStart.tzid} without UTC offset; treated as UTC).`;
+        startTimeUtc = zonedTimeToUtc(
+          parsedStart.startTimeUtc,
+          parsedStart.tzid,
+        );
+      }
+      if (startTimeUtc) {
+        date = startTimeUtc.slice(0, 10);
+        scheduleStatus = "confirmed";
+        scheduleStatusReason = "Kickoff date and time published in ICS feed.";
       } else {
-        scheduleStatusReason =
-          "Kickoff date and time published in ICS feed (floating time without UTC offset; treated as UTC).";
+        const listedTime = parsedStart.startTimeUtc.slice(11, 16);
+        scheduleStatus = "provisional";
+        scheduleStatusReason = parsedStart.tzid
+          ? `ICS feed lists ${listedTime} in unrecognized time zone "${parsedStart.tzid}", so the exact kickoff is unknown.`
+          : `ICS feed lists ${listedTime} without a time zone, so the exact kickoff is unknown.`;
       }
       matchPhase = "pre_match";
     } else {
@@ -391,6 +444,10 @@ export function parseIcsEvents(
       scheduleStatus = "cancelled";
       matchPhase = "cancelled";
       scheduleStatusReason = "Event marked as CANCELLED in ICS feed.";
+    } else if (rawStatus === "TENTATIVE" && scheduleStatus === "confirmed") {
+      scheduleStatus = "provisional";
+      scheduleStatusReason = `Event marked as TENTATIVE in ICS feed (listed time: ${startTimeUtc}).`;
+      startTimeUtc = null;
     }
 
     return {
